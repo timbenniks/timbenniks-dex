@@ -463,6 +463,26 @@ const send = defineCommand({
   },
 });
 
+const permit = defineCommand({
+  meta: { name: "permit", description: "Allow or deny a pending ACP tool permission" },
+  args: {
+    target: { type: "positional", description: "Task id", required: true },
+    allow: { type: "boolean", description: "Allow the pending tool", default: false },
+    deny: { type: "boolean", description: "Deny the pending tool", default: false },
+    json: jsonArg,
+  },
+  async run({ args }) {
+    if (args.allow === args.deny) {
+      throw new DexError("Pass --allow or --deny.", { code: "PERMIT_AMBIGUOUS" });
+    }
+    await withDex({}, async (dex) => {
+      const session = await dex.resolveAcpPermission(args.target, args.allow ? "allow" : "deny");
+      if (args.json) jsonOut(session);
+      else console.log(`${args.allow ? "Allowed" : "Denied"} ${session.workItemId}.`);
+    });
+  },
+});
+
 const stop = defineCommand({
   meta: { name: "stop", description: "Stop an agent session" },
   args: {
@@ -616,6 +636,7 @@ const main = defineCommand({
     sessions,
     attach,
     send,
+    permit,
     stop,
     sync,
     auth,

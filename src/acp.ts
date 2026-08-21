@@ -41,6 +41,7 @@ export class AcpClient {
     private readonly timeoutMs = ACP_RPC_TIMEOUT_MS,
     readonly autoAllow = false,
     private readonly promptTimeoutMs = ACP_PROMPT_TIMEOUT_MS,
+    private readonly onPermission?: (params: unknown) => Promise<AcpPermissionOutcome>,
   ) {
     this.pid = child.pid;
     void this.readLoop();
@@ -53,7 +54,12 @@ export class AcpClient {
     command: string,
     args: string[],
     cwd: string,
-    options: { timeoutMs?: number; promptTimeoutMs?: number; autoAllow?: boolean } = {},
+    options: {
+      timeoutMs?: number;
+      promptTimeoutMs?: number;
+      autoAllow?: boolean;
+      onPermission?: (params: unknown) => Promise<AcpPermissionOutcome>;
+    } = {},
   ) {
     const child = Bun.spawn([command, ...args], {
       cwd,
@@ -73,6 +79,7 @@ export class AcpClient {
       options.timeoutMs,
       options.autoAllow ?? false,
       options.promptTimeoutMs,
+      options.onPermission,
     );
   }
 
@@ -186,13 +193,10 @@ export class AcpClient {
   private async handleIncoming(message: JsonRpcMessage) {
     if (message.method === "session/request_permission") {
       this.permissions.push(message.params);
-      const optionId = this.autoAllow ? permissionOptionId(message.params) : undefined;
       await this.send({
         jsonrpc: "2.0",
         id: message.id,
-        result: {
-          outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" },
-        },
+        result: { outcome: await this.decidePermission(message.params) },
       });
       return;
     }
@@ -203,19 +207,73 @@ export class AcpClient {
     });
   }
 
+  private async decidePermission(params: unknown): Promise<AcpPermissionOutcome> {
+    if (this.autoAllow) return selectedPermission(params) ?? { outcome: "cancelled" };
+    if (this.onPermission) return await this.onPermission(params);
+    return { outcome: "cancelled" };
+  }
+
   private failAll(error: Error) {
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
   }
 }
 
+export type AcpPermissionOutcome =
+  | { outcome: "cancelled" }
+  | { outcome: "selected"; optionId: string };
+
+export type AcpPermissionOption = { optionId: string; name: string; kind?: string };
+
+export type AcpPermissionPrompt = {
+  sessionId?: string;
+  title: string;
+  tool?: string;
+  options: AcpPermissionOption[];
+};
+
 export function permissionOptionId(params: unknown) {
-  if (!params || typeof params !== "object") return undefined;
-  const options = (params as { options?: Array<{ optionId?: string; kind?: string }> }).options;
-  const allow = options?.find(
-    (option) => option.kind === "allow_once" || option.kind === "allow_always",
+  return selectedPermission(params)?.optionId;
+}
+
+export function selectedPermission(
+  params: unknown,
+): Extract<AcpPermissionOutcome, { outcome: "selected" }> | undefined {
+  const option = describePermission(params).options.find(
+    (item) => item.kind === "allow_once" || item.kind === "allow_always",
   );
-  return allow?.optionId;
+  return option ? { outcome: "selected", optionId: option.optionId } : undefined;
+}
+
+export function describePermission(params: unknown): AcpPermissionPrompt {
+  if (!params || typeof params !== "object") {
+    return { title: "Agent permission", options: [] };
+  }
+  const body = params as {
+    sessionId?: string;
+    title?: string;
+    toolCall?: { title?: string; kind?: string };
+    options?: Array<{ optionId?: string; name?: string; kind?: string }>;
+  };
+  return {
+    sessionId: body.sessionId,
+    title: body.toolCall?.title ?? body.title ?? "Agent permission",
+    tool: body.toolCall?.kind,
+    options: (body.options ?? []).flatMap((option) =>
+      option.optionId
+        ? [{ optionId: option.optionId, name: option.name ?? option.optionId, kind: option.kind }]
+        : [],
+    ),
+  };
+}
+
+export function permissionDecision(
+  params: unknown,
+  decision: "allow" | "deny" | { optionId: string },
+): AcpPermissionOutcome {
+  if (decision === "deny") return { outcome: "cancelled" };
+  if (decision === "allow") return selectedPermission(params) ?? { outcome: "cancelled" };
+  return { outcome: "selected", optionId: decision.optionId };
 }
 
 function drain(stream?: ReadableStream<Uint8Array> | null) {

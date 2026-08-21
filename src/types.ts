@@ -182,6 +182,7 @@ export type AgentRunInput = {
   prompt: string;
   command?: string;
   yes?: boolean;
+  autoAllow?: boolean;
 };
 
 export type AgentSession = {

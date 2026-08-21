@@ -26,7 +26,7 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 15 | ACP JSON-RPC | done (initialize / session/new / session/prompt over stdio) |
 | 16 | Diff syntax highlighting | done (OpenTUI SyntaxStyle + tree-sitter filetypes) |
 | 17 | ACP keep-alive | done (`dex send` ACP-only, serialized host RPCs, live socket wait) |
-| 18 | Agent activity | done (session/update lines on the agent screen) |
+| 19 | TUI ACP permissions | done (overlay + `dex permit`, host parks `session/request_permission`) |
 
 ## Definition of done for this milestone
 
@@ -42,7 +42,7 @@ A developer can run `dex init --demo` and then:
 8. run fix
 9. see **human review** once automated gates are green
 
-ACP JSON-RPC (`initialize`, `session/new`, `session/prompt`), keep-alive `dex send`, agent activity from `session/update`, change-stack review, ticket enrichment mutations, extra agent adapters, dedicated work/PR detail, and an OpenTUI diff view with syntax highlighting shipped in v1.
+ACP JSON-RPC (`initialize`, `session/new`, `session/prompt`), keep-alive `dex send`, TUI permission prompts for `session/request_permission`, agent activity from `session/update`, change-stack review, ticket enrichment mutations, extra agent adapters, dedicated work/PR detail, and an OpenTUI diff view with syntax highlighting shipped in v1.
 
 ## Checklist (run at the end of each phase)
 

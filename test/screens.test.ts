@@ -4,6 +4,7 @@ import {
   agentDetail,
   compactDetail,
   homeCopy,
+  permissionPrompt,
   prDetail,
   reviewTargets,
   workDetail,
@@ -143,4 +144,23 @@ test("agent detail lists session activity", () => {
   expect(text).toContain("tool  Read  completed");
   expect(text).toContain("mock acp complete");
   expect(text).toContain("Updates     2");
+});
+
+test("permissionPrompt lists options and the selected marker", () => {
+  const text = permissionPrompt({
+    taskId: "MCP-482",
+    agent: "claude",
+    title: "Read package.json",
+    tool: "read",
+    selected: 0,
+    options: [
+      { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  expect(text).toContain("Permission");
+  expect(text).toContain("MCP-482 · claude");
+  expect(text).toContain("Read package.json");
+  expect(text).toContain("▸ Allow once");
+  expect(text).toContain("  Reject");
 });

@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { unlinkSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AcpClient, acpActivityLines, permissionOptionId, waitForPath } from "../src/acp";
+import {
+  AcpClient,
+  acpActivityLines,
+  describePermission,
+  permissionOptionId,
+  waitForPath,
+} from "../src/acp";
 import { writeYaml } from "../src/config";
 import { Dex } from "../src/dex";
 import { createFixtureRepo, tempDir } from "./helpers";
@@ -68,6 +74,21 @@ test("permissionOptionId only selects allow options", () => {
   expect(permissionOptionId({ options: [{ optionId: "reject", kind: "reject_once" }] })).toBe(
     undefined,
   );
+});
+
+test("describePermission reads toolCall title and options", () => {
+  expect(
+    describePermission({
+      sessionId: "sess-mock",
+      toolCall: { title: "Read package.json", kind: "read" },
+      options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+    }),
+  ).toEqual({
+    sessionId: "sess-mock",
+    title: "Read package.json",
+    tool: "read",
+    options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+  });
 });
 
 test("ACP client cancels permission requests without auto-allow", async () => {
@@ -206,4 +227,52 @@ test(
     }
   },
   { timeout: 10_000 },
+);
+
+test(
+  "ACP host parks permission requests until dex permit",
+  async () => {
+    const { root, home } = await createFixtureRepo();
+    const dex = await Dex.open({ cwd: root, home });
+    try {
+      const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
+      await writeYaml(join(root, ".dex", "project.yaml"), {
+        ...project.config,
+        agents: {
+          ...project.config.agents,
+          implementation: {
+            ...project.config.agents.implementation,
+            runtime: "acp",
+            command: `${process.execPath} ${fixture}`,
+          },
+        },
+      });
+      const previous = process.env.DEX_ACP_STUB;
+      delete process.env.DEX_ACP_STUB;
+      try {
+        const starting = dex.start("MCP-482", { runtime: "acp" });
+        let pending: Awaited<ReturnType<Dex["pendingAcpPermission"]>>;
+        for (let attempt = 0; attempt < 50; attempt++) {
+          pending = await dex.pendingAcpPermission("MCP-482");
+          if (pending) break;
+          await Bun.sleep(50);
+        }
+        expect(pending?.permission.title).toBe("Read package.json");
+        expect(pending?.permission.options.some((option) => option.kind === "allow_once")).toBe(
+          true,
+        );
+        await dex.resolveAcpPermission("MCP-482", "allow");
+        const started = await starting;
+        expect(started.session.status).toBe("running");
+        expect(started.session.metadata?.acpSessionId).toBe("sess-mock");
+        await dex.stop("MCP-482");
+      } finally {
+        if (previous === undefined) delete process.env.DEX_ACP_STUB;
+        else process.env.DEX_ACP_STUB = previous;
+      }
+    } finally {
+      dex.close();
+    }
+  },
+  { timeout: 20_000 },
 );
