@@ -151,6 +151,7 @@ export type AgentRunInput = {
   runtime: RuntimeKind;
   worktreePath: string;
   branch: string;
+  baseBranch: string;
   prompt: string;
   command?: string;
 };

@@ -390,6 +390,7 @@ export class Dex {
       runtime,
       worktreePath: worktree.path,
       branch: worktree.branch,
+      baseBranch: worktree.baseBranch,
       prompt,
       command: project.config.agents.implementation.command,
     });
@@ -451,6 +452,7 @@ export class Dex {
       runtime,
       worktreePath: worktree.path,
       branch: worktree.branch,
+      baseBranch: worktree.baseBranch,
       prompt,
       command: project.config.agents.fix.command,
     });
@@ -494,6 +496,7 @@ export class Dex {
       runtime,
       worktreePath: worktree.path,
       branch: worktree.branch,
+      baseBranch: worktree.baseBranch,
       prompt,
       command: project.config.agents.review.command,
     });

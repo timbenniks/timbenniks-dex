@@ -73,7 +73,7 @@ export class StubAgentRuntime implements AgentRuntime {
           title: `${input.workItemId} implementation`,
           body: `${input.prompt}\n\nCloses ${input.workItemId}`,
           head: input.branch,
-          base: "main",
+          base: input.baseBranch,
           workItemId: input.workItemId,
         });
         session.metadata = { ...session.metadata, pr: pr.number };
@@ -142,6 +142,7 @@ export class TerminalAgentRuntime implements AgentRuntime {
 
     const tmuxName = `dex:${input.projectId}:${input.workItemId}`.replace(/[^A-Za-z0-9:_-]/g, "-");
     const tmux = await which("tmux");
+    const promptArg = input.prompt.slice(0, 2000);
     let pid: number | undefined;
 
     if (tmux) {
@@ -154,10 +155,10 @@ export class TerminalAgentRuntime implements AgentRuntime {
         tmuxName,
         "-c",
         input.worktreePath,
-        `${command} -- ${quote(input.prompt.slice(0, 2000))}`,
+        `${command} -- ${quote(promptArg)}`,
       ]);
     } else if (process.stdout.isTTY) {
-      const child = Bun.spawn([command], {
+      const child = Bun.spawn([command, "--", promptArg], {
         cwd: input.worktreePath,
         stdin: "inherit",
         stdout: "inherit",
