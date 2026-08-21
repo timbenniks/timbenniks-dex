@@ -2,6 +2,16 @@ import { asAcpPermission } from "./acp";
 import { stateLabel } from "./state";
 import type { DexEvent, TaskSnapshot } from "./types";
 
+export function externalOpenTarget(screen: string, snapshot?: TaskSnapshot) {
+  if (!snapshot) return undefined;
+  const worktree = snapshot.evidence.worktree?.path;
+  if (screen === "agents" && worktree) return { kind: "path" as const, target: worktree };
+  const url = snapshot.evidence.pr?.url ?? snapshot.evidence.workItem.url;
+  if (url) return { kind: "url" as const, target: url };
+  if (worktree) return { kind: "path" as const, target: worktree };
+  return undefined;
+}
+
 export type ReviewTarget = { file?: string; line?: number; title: string };
 
 export function compactDetail(snapshot: TaskSnapshot) {
@@ -179,7 +189,7 @@ export function agentDetail(snapshot: TaskSnapshot) {
     lines.push("", "Permission needed");
     lines.push(`  ${pending.title}`);
   }
-  lines.push("", "A Attach   X Stop");
+  lines.push("", "A Attach   X Stop   O Worktree");
   return lines.join("\n");
 }
 
