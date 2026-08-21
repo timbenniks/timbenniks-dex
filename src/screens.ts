@@ -1,3 +1,4 @@
+import { asAcpPermission } from "./acp";
 import { stateLabel } from "./state";
 import type { DexEvent, TaskSnapshot } from "./types";
 
@@ -173,6 +174,12 @@ export function agentDetail(snapshot: TaskSnapshot) {
   if (typeof agent.metadata?.updates === "number") {
     lines.push(`Updates     ${agent.metadata.updates}`);
   }
+  const pending = asAcpPermission(agent.metadata?.pendingPermission);
+  if (pending) {
+    lines.push("", "Permission needed");
+    lines.push(`  ${pending.title}`);
+  }
+  lines.push("", "A Attach   X Stop");
   return lines.join("\n");
 }
 

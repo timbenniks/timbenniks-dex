@@ -8,6 +8,7 @@ import {
   type SyntaxStyle,
   TextRenderable,
 } from "@opentui/core";
+import { asAcpPermission } from "./acp";
 import type { Dex } from "./dex";
 import { type DiffFile, splitDiffFiles } from "./diff";
 import { greeting } from "./personality";
@@ -22,7 +23,7 @@ import {
 } from "./screens";
 import { stateLabel } from "./state";
 import { createDiffSyntaxStyle, filetypeFromPath } from "./syntax";
-import type { DexEvent, TaskSnapshot } from "./types";
+import type { AgentSession, DexEvent, TaskSnapshot } from "./types";
 import { VERSION } from "./version";
 
 type Screen = "home" | "work" | "prs" | "agents" | "tests" | "history" | "projects" | "settings";
@@ -40,6 +41,7 @@ const PALETTE = [
   { id: "merge", label: "Merge a ready PR" },
   { id: "diff", label: "Show PR diff" },
   { id: "attach", label: "Attach to the running agent" },
+  { id: "stop", label: "Stop the running agent" },
   { id: "sync", label: "Refresh Jira and GitHub" },
   { id: "quit", label: "Quit Dex" },
 ];
@@ -381,9 +383,13 @@ class DexTui {
       void this.action("attach");
       return;
     }
+    if (name === "x") {
+      void this.action("stop");
+      return;
+    }
     if (name === "?") {
       this.status =
-        "j/k move · enter detail · d diff · n/p findings · / palette · s start · e enrich · f fix · r review · t test · y approve · q quit";
+        "j/k move · enter detail · d diff · a attach · x stop · / palette · s start · e enrich · f fix · r review · t test · y approve · q quit";
       this.draw();
       return;
     }
@@ -489,26 +495,35 @@ class DexTui {
   private async pollPermissions() {
     if (this.overlay === "palette" || this.overlay === "diff") return;
     try {
-      const pending = await this.dex.pendingAcpPermission();
-      if (!pending) {
+      const sessions = await this.dex.refreshAcpActivity();
+      this.applyAcpActivity(sessions);
+      const parked = sessions
+        .map((session) => ({
+          session,
+          permission: asAcpPermission(session.metadata?.pendingPermission),
+        }))
+        .find((item) => item.permission);
+      if (!parked?.permission) {
         if (this.overlay === "permission") {
           this.overlay = "none";
           this.permission = undefined;
+          this.draw();
+        } else if (sessions.length && this.screen === "agents") {
           this.draw();
         }
         return;
       }
       this.permission = {
-        taskId: pending.session.workItemId,
-        agent: pending.session.agent,
-        title: pending.permission.title,
-        tool: pending.permission.tool,
-        options: pending.permission.options,
+        taskId: parked.session.workItemId,
+        agent: parked.session.agent,
+        title: parked.permission.title,
+        tool: parked.permission.tool,
+        options: parked.permission.options,
       };
       if (this.overlay !== "permission") {
         this.overlay = "permission";
         this.permissionIndex = 0;
-        this.status = `permission · ${pending.session.workItemId}`;
+        this.status = `permission · ${parked.session.workItemId}`;
       }
       this.draw();
     } catch {
@@ -516,8 +531,31 @@ class DexTui {
     }
   }
 
+  private applyAcpActivity(sessions: AgentSession[]) {
+    for (const snapshot of this.snapshots) {
+      const match = sessions.find(
+        (session) =>
+          session.workItemId === snapshot.evidence.workItem.id ||
+          session.id === snapshot.evidence.agent?.id,
+      );
+      if (match && snapshot.evidence.agent) {
+        snapshot.evidence.agent = match;
+      }
+    }
+  }
+
   private async action(
-    kind: "start" | "fix" | "review" | "test" | "enrich" | "approve" | "merge" | "diff" | "attach",
+    kind:
+      | "start"
+      | "fix"
+      | "review"
+      | "test"
+      | "enrich"
+      | "approve"
+      | "merge"
+      | "diff"
+      | "attach"
+      | "stop",
   ) {
     const snapshot = this.rows()[this.selected];
     if (!snapshot) return;
@@ -533,6 +571,7 @@ class DexTui {
       if (kind === "approve") await this.dex.approve(id);
       if (kind === "merge") await this.dex.merge(id, { yes: true });
       if (kind === "attach") await this.dex.attach(id);
+      if (kind === "stop") await this.dex.stop(id);
       if (kind === "diff") {
         const result = await this.dex.diff(id);
         this.diffFiles = splitDiffFiles(result.raw);
@@ -579,7 +618,8 @@ class DexTui {
       id === "approve" ||
       id === "merge" ||
       id === "diff" ||
-      id === "attach"
+      id === "attach" ||
+      id === "stop"
     ) {
       await this.action(id);
     }
@@ -841,7 +881,7 @@ class DexTui {
       this.detailBox.title = inspectorTitle(this.screen, this.overlay);
       this.detail.content = inspectorCopy(snapshot, this.screen, this.overlay);
     }
-    this.footer.content = `  ${this.status}\n  j/k  ↵ detail  d diff  n/p findings  / palette  s start  f fix  q quit`;
+    this.footer.content = `  ${this.status}\n  j/k  ↵ detail  d diff  a attach  x stop  / palette  s start  f fix  q quit`;
   }
 }
 

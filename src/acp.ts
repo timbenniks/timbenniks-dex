@@ -232,6 +232,12 @@ export type AcpPermissionPrompt = {
   options: AcpPermissionOption[];
 };
 
+export function asAcpPermission(value: unknown): AcpPermissionPrompt | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const body = value as AcpPermissionPrompt;
+  return typeof body.title === "string" && Array.isArray(body.options) ? body : undefined;
+}
+
 export function permissionOptionId(params: unknown) {
   return selectedPermission(params)?.optionId;
 }

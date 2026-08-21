@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   AcpClient,
   acpActivityLines,
+  asAcpPermission,
   describePermission,
   permissionOptionId,
   waitForPath,
@@ -260,6 +261,10 @@ test(
         expect(pending?.permission.title).toBe("Read package.json");
         expect(pending?.permission.options.some((option) => option.kind === "allow_once")).toBe(
           true,
+        );
+        const live = await dex.refreshAcpActivity("MCP-482");
+        expect(asAcpPermission(live[0]?.metadata?.pendingPermission)?.title).toBe(
+          "Read package.json",
         );
         await dex.resolveAcpPermission("MCP-482", "allow");
         const started = await starting;

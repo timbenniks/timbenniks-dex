@@ -144,6 +144,31 @@ test("agent detail lists session activity", () => {
   expect(text).toContain("tool  Read  completed");
   expect(text).toContain("mock acp complete");
   expect(text).toContain("Updates     2");
+  expect(text).toContain("A Attach   X Stop");
+});
+
+test("agent detail shows a parked permission request", () => {
+  const item = snapshot();
+  item.evidence.agent = {
+    id: "run-1",
+    projectId: "p",
+    workItemId: "MCP-469",
+    runtime: "acp",
+    agent: "claude",
+    role: "implementation",
+    status: "running",
+    startedAt: "2026-01-01T00:00:00.000Z",
+    metadata: {
+      pendingPermission: {
+        title: "Read package.json",
+        tool: "read",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+      },
+    },
+  };
+  const text = agentDetail(item);
+  expect(text).toContain("Permission needed");
+  expect(text).toContain("Read package.json");
 });
 
 test("permissionPrompt lists options and the selected marker", () => {
