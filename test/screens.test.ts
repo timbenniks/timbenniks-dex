@@ -3,6 +3,7 @@ import { demoPr469 } from "../src/demo";
 import {
   agentDetail,
   compactDetail,
+  externalOpenTarget,
   homeCopy,
   permissionPrompt,
   prDetail,
@@ -144,7 +145,7 @@ test("agent detail lists session activity", () => {
   expect(text).toContain("tool  Read  completed");
   expect(text).toContain("mock acp complete");
   expect(text).toContain("Updates     2");
-  expect(text).toContain("A Attach   X Stop");
+  expect(text).toContain("A Attach   X Stop   O Worktree");
 });
 
 test("agent detail shows a parked permission request", () => {
@@ -188,4 +189,13 @@ test("permissionPrompt lists options and the selected marker", () => {
   expect(text).toContain("Read package.json");
   expect(text).toContain("▸ Allow once");
   expect(text).toContain("  Reject");
+});
+
+test("externalOpenTarget prefers the worktree on the agent screen", () => {
+  const item = snapshot();
+  expect(externalOpenTarget("agents", item)).toEqual({
+    kind: "path",
+    target: "/tmp/dex/MCP-469",
+  });
+  expect(externalOpenTarget("prs", item)?.kind).toBe("url");
 });

@@ -15,6 +15,7 @@ import { greeting } from "./personality";
 import {
   agentDetail,
   compactDetail,
+  externalOpenTarget,
   homeCopy,
   permissionPrompt,
   prDetail,
@@ -27,7 +28,7 @@ import type { AgentSession, DexEvent, TaskSnapshot } from "./types";
 import { VERSION } from "./version";
 
 type Screen = "home" | "work" | "prs" | "agents" | "tests" | "history" | "projects" | "settings";
-type Overlay = "none" | "palette" | "inspect" | "diff" | "permission";
+type Overlay = "none" | "palette" | "inspect" | "diff" | "permission" | "send";
 
 const NAV: Screen[] = ["home", "work", "prs", "agents", "tests", "history", "projects", "settings"];
 
@@ -41,7 +42,9 @@ const PALETTE = [
   { id: "merge", label: "Merge a ready PR" },
   { id: "diff", label: "Show PR diff" },
   { id: "attach", label: "Attach to the running agent" },
+  { id: "send", label: "Send a follow-up to the ACP session" },
   { id: "stop", label: "Stop the running agent" },
+  { id: "open", label: "Open PR, ticket, or worktree" },
   { id: "sync", label: "Refresh Jira and GitHub" },
   { id: "quit", label: "Quit Dex" },
 ];
@@ -166,6 +169,7 @@ class DexTui {
   };
   private permissionIndex = 0;
   private pollTimer?: ReturnType<typeof setInterval>;
+  private sendQuery = "";
 
   constructor(
     private readonly dex: Dex,
@@ -254,6 +258,11 @@ class DexTui {
 
     if (this.overlay === "permission") {
       this.handlePermission(name);
+      return;
+    }
+
+    if (this.overlay === "send") {
+      this.handleSend(name, raw);
       return;
     }
 
@@ -441,11 +450,59 @@ class DexTui {
       return;
     }
     if (name === "o") {
-      const snapshot = this.rows()[this.selected];
-      const url = snapshot?.evidence.pr?.url ?? snapshot?.evidence.workItem.url;
-      if (url) void Bun.$`xdg-open ${url}`.nothrow();
+      const target = externalOpenTarget(this.screen, this.rows()[this.selected]);
+      if (target) {
+        this.status = `open ${target.target}`;
+        this.draw();
+        void Bun.$`xdg-open ${target.target}`.nothrow();
+      } else {
+        this.status = "Nothing to open.";
+        this.draw();
+      }
       return;
     }
+  }
+
+  private handleSend(name: string, raw: string) {
+    if (name === "escape") {
+      this.overlay = "none";
+      this.sendQuery = "";
+      this.draw();
+      return;
+    }
+    if (name === "backspace") {
+      this.sendQuery = this.sendQuery.slice(0, -1);
+      this.draw();
+      return;
+    }
+    if (name === "return" || name === "enter") {
+      const message = this.sendQuery.trim();
+      this.overlay = "none";
+      this.sendQuery = "";
+      if (message) void this.sendFollowUp(message);
+      else this.draw();
+      return;
+    }
+    const ch = raw.length === 1 ? raw : name.length === 1 ? name : "";
+    if (ch && ch !== "/") {
+      this.sendQuery += ch;
+      this.draw();
+    }
+  }
+
+  private async sendFollowUp(message: string) {
+    const snapshot = this.rows()[this.selected];
+    if (!snapshot) return;
+    const id = snapshot.evidence.workItem.id;
+    this.status = `send ${id}…`;
+    this.draw();
+    try {
+      await this.dex.send(id, message);
+      this.status = `sent to ${id}`;
+    } catch (error) {
+      this.status = error instanceof Error ? error.message : String(error);
+    }
+    this.draw();
   }
 
   private handlePermission(name: string) {
@@ -493,7 +550,7 @@ class DexTui {
   }
 
   private async pollPermissions() {
-    if (this.overlay === "palette" || this.overlay === "diff") return;
+    if (this.overlay === "palette" || this.overlay === "diff" || this.overlay === "send") return;
     try {
       const sessions = await this.dex.refreshAcpActivity();
       this.applyAcpActivity(sessions);
@@ -606,6 +663,24 @@ class DexTui {
       this.draw();
       await this.refresh();
       this.status = "synced";
+      this.draw();
+      return;
+    }
+    if (id === "open") {
+      const target = externalOpenTarget(this.screen, this.rows()[this.selected]);
+      if (target) {
+        this.status = `open ${target.target}`;
+        this.draw();
+        void Bun.$`xdg-open ${target.target}`.nothrow();
+      } else {
+        this.status = "Nothing to open.";
+        this.draw();
+      }
+      return;
+    }
+    if (id === "send") {
+      this.overlay = "send";
+      this.sendQuery = "";
       this.draw();
       return;
     }
@@ -767,6 +842,18 @@ class DexTui {
       });
       this.detail.content = "The agent is waiting.\nAllow or deny this tool request.";
       this.footer.content = `  ${this.status}\n  y allow  n deny  j/k select  ↵ confirm`;
+      return;
+    }
+
+    if (this.overlay === "send") {
+      const snapshot = this.rows()[this.selected];
+      const id = snapshot?.evidence.workItem.id ?? "task";
+      this.listBox.title = "Send";
+      this.detailBox.title = id;
+      this.list.content = `Follow-up for ${id}\n\n> ${this.sendQuery}`;
+      this.detail.content =
+        "Type a follow-up prompt for the running ACP session.\nEnter sends. Esc cancels.";
+      this.footer.content = `  ${this.status}\n  type · ↵ send · esc close`;
       return;
     }
 
