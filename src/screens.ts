@@ -161,7 +161,15 @@ export function agentDetail(snapshot: TaskSnapshot) {
   ];
   const activity =
     typeof agent.metadata?.lastActivity === "string" ? agent.metadata.lastActivity : undefined;
-  if (activity) lines.push(`Activity    ${activity}`);
+  const activities = Array.isArray(agent.metadata?.activities)
+    ? agent.metadata.activities.filter((line): line is string => typeof line === "string")
+    : [];
+  if (activities.length) {
+    lines.push("", "Activity");
+    for (const line of activities.slice(-8)) lines.push(`  ${line}`);
+  } else if (activity) {
+    lines.push(`Activity    ${activity}`);
+  }
   if (typeof agent.metadata?.updates === "number") {
     lines.push(`Updates     ${agent.metadata.updates}`);
   }

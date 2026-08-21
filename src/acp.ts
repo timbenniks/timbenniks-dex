@@ -233,16 +233,50 @@ function drain(stream?: ReadableStream<Uint8Array> | null) {
   })();
 }
 
-export function lastAcpActivity(updates: AcpUpdate[]) {
-  for (let index = updates.length - 1; index >= 0; index--) {
-    const params = updates[index]?.params as
-      | { update?: { content?: { text?: string }; sessionUpdate?: string } }
-      | undefined;
-    const text = params?.update?.content?.text?.trim();
-    if (text) return text.split("\n")[0]!.slice(0, 120);
-    if (params?.update?.sessionUpdate) return params.update.sessionUpdate;
+export function acpActivityLines(updates: AcpUpdate[], limit = 12) {
+  const lines: string[] = [];
+  for (const update of updates) {
+    const line = acpActivityLine(update);
+    if (line) lines.push(line);
   }
+  return lines.slice(-limit);
 }
+
+export function lastAcpActivity(updates: AcpUpdate[]) {
+  return acpActivityLines(updates, 1)[0];
+}
+
+function acpActivityLine(update: AcpUpdate) {
+  const body = (update.params as { update?: AcpSessionUpdate } | undefined)?.update;
+  if (!body) return undefined;
+  const kind = body.sessionUpdate;
+  const text = body.content?.text?.trim().split("\n")[0]?.slice(0, 120);
+  if ((kind === "agent_message_chunk" || !kind) && text) return text;
+  if (kind === "agent_thought_chunk" && text) return `thought  ${text}`;
+  if (kind === "tool_call") {
+    return `tool  ${body.title ?? body.kind ?? "call"}${body.status ? `  ${body.status}` : ""}`;
+  }
+  if (kind === "tool_call_update") {
+    return `tool  ${body.title ?? body.toolCallId ?? "call"}  ${body.status ?? "updated"}`;
+  }
+  if (kind === "plan") {
+    const current =
+      body.entries?.find((entry) => entry.status === "in_progress") ?? body.entries?.[0];
+    return current?.content ? `plan  ${current.content}` : "plan";
+  }
+  if (text) return text;
+  return kind?.replaceAll("_", " ");
+}
+
+type AcpSessionUpdate = {
+  sessionUpdate?: string;
+  content?: { type?: string; text?: string };
+  title?: string;
+  kind?: string;
+  status?: string;
+  toolCallId?: string;
+  entries?: Array<{ content?: string; status?: string }>;
+};
 
 export async function waitForPath(path: string, timeoutMs = 8_000) {
   const started = Date.now();
