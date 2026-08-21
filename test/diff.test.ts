@@ -39,6 +39,47 @@ test("parseUnifiedDiff assigns line numbers to additions and deletions", () => {
   expect(parsed.some((line) => line.kind === "add" && line.newNo === 2)).toBe(true);
 });
 
+test("parseUnifiedDiff keeps ---/+++ hunk content as del/add", () => {
+  const parsed = parseUnifiedDiff(`diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,3 @@
+ keep
+--- markdown rule
++++ sql comment
+ context
+diff --git a/new.ts b/new.ts
+--- /dev/null
++++ b/new.ts
+@@ -0,0 +1 @@
++ok
+`);
+  expect(parsed.filter((line) => line.kind === "meta").map((line) => line.text)).toEqual([
+    "diff --git a/README.md b/README.md",
+    "--- a/README.md",
+    "+++ b/README.md",
+    "diff --git a/new.ts b/new.ts",
+    "--- /dev/null",
+    "+++ b/new.ts",
+  ]);
+  expect(
+    parsed.some(
+      (line) => line.kind === "del" && line.text === "--- markdown rule" && line.oldNo === 2,
+    ),
+  ).toBe(true);
+  expect(
+    parsed.some(
+      (line) => line.kind === "add" && line.text === "+++ sql comment" && line.newNo === 2,
+    ),
+  ).toBe(true);
+  expect(
+    parsed.some(
+      (line) =>
+        line.kind === "ctx" && line.text === " context" && line.oldNo === 3 && line.newNo === 3,
+    ),
+  ).toBe(true);
+});
+
 test("dex diff shows a numbered demo patch for MCP-469", async () => {
   const { root, home } = await createFixtureRepo();
   const dex = await Dex.open({ cwd: root, home, yes: true });

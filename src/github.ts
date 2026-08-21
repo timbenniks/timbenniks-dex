@@ -110,11 +110,7 @@ export class GithubProvider implements GitHostProvider {
   }
 
   async diffPullRequest(number: number) {
-    const result = await runCommand("gh", ["pr", "diff", String(number), ...this.repoArgs()], {
-      reject: false,
-      timeoutMs: 8000,
-    });
-    return result.exitCode === 0 ? result.stdout : "";
+    return await this.gh(["pr", "diff", String(number), ...this.repoArgs()], { timeoutMs: 8000 });
   }
 
   private async hydrate(row: GhPr): Promise<PullRequest> {
@@ -190,8 +186,8 @@ export class GithubProvider implements GitHostProvider {
     }
   }
 
-  private async gh(args: string[]) {
-    const result = await runCommand("gh", args, { reject: false });
+  private async gh(args: string[], options: { timeoutMs?: number } = {}) {
+    const result = await runCommand("gh", args, { reject: false, timeoutMs: options.timeoutMs });
     if (result.exitCode !== 0) {
       throw new DexError("GitHub CLI request failed.", {
         code: "GITHUB_GH",
