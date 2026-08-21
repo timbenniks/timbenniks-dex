@@ -11,20 +11,22 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
   const lines: DiffLine[] = [];
   let oldNo = 0;
   let newNo = 0;
+  let inHunk = false;
   for (const text of raw.split(/\r?\n/)) {
     if (text.startsWith("@@")) {
       const match = text.match(/@@ -(\d+)(?:,\d+)? \+(\d+)/);
       oldNo = match ? Number(match[1]) : 0;
       newNo = match ? Number(match[2]) : 0;
+      inHunk = true;
       lines.push({ kind: "hunk", text });
       continue;
     }
     if (
       text.startsWith("diff ") ||
       text.startsWith("index ") ||
-      text.startsWith("---") ||
-      text.startsWith("+++")
+      (!inHunk && (text.startsWith("---") || text.startsWith("+++")))
     ) {
+      inHunk = false;
       lines.push({ kind: "meta", text });
       continue;
     }
