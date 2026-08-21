@@ -661,10 +661,16 @@ class DexTui {
 
     if (this.screen === "home") {
       this.listBox.title = "Attention";
-      this.detailBox.title = "Home";
-      const home = homeCopy(this.snapshots, this.events);
+      const home = homeCopy(this.snapshots, this.events, this.selected);
       this.list.content = home.list;
-      this.detail.content = home.detail;
+      const snapshot = this.attentionRows()[this.selected];
+      if (snapshot) {
+        this.detailBox.title = inspectorTitle(this.screen, this.overlay);
+        this.detail.content = inspectorCopy(snapshot, this.screen, this.overlay);
+      } else {
+        this.detailBox.title = "Home";
+        this.detail.content = home.detail;
+      }
       this.footer.content = `  ${this.status}\n  tab screens  / palette  ↵ detail  d diff  q quit`;
       return;
     }

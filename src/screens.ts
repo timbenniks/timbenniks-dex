@@ -161,7 +161,7 @@ export function agentDetail(snapshot: TaskSnapshot) {
   ].join("\n");
 }
 
-export function homeCopy(snapshots: TaskSnapshot[], events: DexEvent[]) {
+export function homeCopy(snapshots: TaskSnapshot[], events: DexEvent[], selected = 0) {
   const attention = snapshots.filter((snapshot) =>
     ["FIXING", "FAILED", "BLOCKED", "HUMAN_REVIEW"].includes(snapshot.state),
   );
@@ -170,9 +170,10 @@ export function homeCopy(snapshots: TaskSnapshot[], events: DexEvent[]) {
   )[0];
   const list = attention.length
     ? attention
-        .map((snapshot) => {
+        .map((snapshot, index) => {
           const item = snapshot.evidence.workItem;
-          return `${item.id}  ${stateLabel(snapshot.state)}\n    ${item.title}`;
+          const prefix = index === selected ? "▸ " : "  ";
+          return `${prefix}${item.id}  ${stateLabel(snapshot.state)}\n    ${item.title}`;
         })
         .join("\n")
     : "Quiet queue.\nNothing needs attention.";

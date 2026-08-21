@@ -85,8 +85,18 @@ test("PR detail shows stack, failing checks, and review comments", () => {
 });
 
 test("home copy lists attention items and the next action", () => {
-  const home = homeCopy([snapshot()], []);
-  expect(home.list).toContain("MCP-469");
+  const a = snapshot();
+  const b = {
+    ...snapshot(),
+    evidence: {
+      ...a.evidence,
+      workItem: { ...a.evidence.workItem, id: "MCP-470", title: "Other" },
+    },
+    recommendation: { ...a.recommendation, taskId: "MCP-470", title: "Other", priority: 40 },
+  };
+  const home = homeCopy([a, b], [], 1);
+  expect(home.list).toContain("▸ MCP-470");
+  expect(home.list).toContain("  MCP-469");
   expect(home.detail).toContain("Next");
   expect(home.detail).toContain("fix");
 });
