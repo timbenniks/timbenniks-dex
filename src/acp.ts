@@ -2,6 +2,9 @@ import { existsSync } from "node:fs";
 import { DexError } from "./errors";
 import { VERSION } from "./version";
 
+export const ACP_RPC_TIMEOUT_MS = 8_000;
+export const ACP_PROMPT_TIMEOUT_MS = 15 * 60_000;
+
 export type JsonRpcMessage = {
   jsonrpc: "2.0";
   id?: number | string;
@@ -35,8 +38,9 @@ export class AcpClient {
     private readonly stdin: { write(chunk: string): number | Promise<number> },
     private readonly stdout: ReadableStream<Uint8Array>,
     private readonly child: { kill(): void; exited: Promise<unknown>; pid?: number },
-    private readonly timeoutMs = 8_000,
+    private readonly timeoutMs = ACP_RPC_TIMEOUT_MS,
     readonly autoAllow = false,
+    private readonly promptTimeoutMs = ACP_PROMPT_TIMEOUT_MS,
   ) {
     this.pid = child.pid;
     void this.readLoop();
@@ -49,7 +53,7 @@ export class AcpClient {
     command: string,
     args: string[],
     cwd: string,
-    options: { timeoutMs?: number; autoAllow?: boolean } = {},
+    options: { timeoutMs?: number; promptTimeoutMs?: number; autoAllow?: boolean } = {},
   ) {
     const child = Bun.spawn([command, ...args], {
       cwd,
@@ -61,12 +65,14 @@ export class AcpClient {
       child.kill();
       throw new DexError("ACP agent did not provide stdio.", { code: "ACP_STDIO" });
     }
+    drain(child.stderr);
     return new AcpClient(
       child.stdin,
       child.stdout,
       child,
       options.timeoutMs,
       options.autoAllow ?? false,
+      options.promptTimeoutMs,
     );
   }
 
@@ -91,10 +97,14 @@ export class AcpClient {
 
   async prompt(text: string, sessionId = this.sessionId) {
     if (!sessionId) throw new DexError("ACP session is not open.", { code: "ACP_NO_SESSION" });
-    return (await this.request("session/prompt", {
-      sessionId,
-      prompt: [{ type: "text", text }],
-    })) as { stopReason?: string };
+    return (await this.request(
+      "session/prompt",
+      {
+        sessionId,
+        prompt: [{ type: "text", text }],
+      },
+      this.promptTimeoutMs,
+    )) as { stopReason?: string };
   }
 
   async close() {
@@ -107,7 +117,7 @@ export class AcpClient {
     }
   }
 
-  private async request(method: string, params: unknown) {
+  private async request(method: string, params: unknown, timeoutMs = this.timeoutMs) {
     const id = this.nextId++;
     const message: JsonRpcMessage = { jsonrpc: "2.0", id, method, params };
     await this.send(message);
@@ -115,7 +125,7 @@ export class AcpClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`ACP ${method} timed out`));
-      }, this.timeoutMs);
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -199,13 +209,28 @@ export class AcpClient {
   }
 }
 
-function permissionOptionId(params: unknown) {
+export function permissionOptionId(params: unknown) {
   if (!params || typeof params !== "object") return undefined;
   const options = (params as { options?: Array<{ optionId?: string; kind?: string }> }).options;
   const allow = options?.find(
-    (option) => option.kind === "allow_once" || option.kind === "allow_always" || option.optionId,
+    (option) => option.kind === "allow_once" || option.kind === "allow_always",
   );
   return allow?.optionId;
+}
+
+function drain(stream?: ReadableStream<Uint8Array> | null) {
+  if (!stream) return;
+  const reader = stream.getReader();
+  void (async () => {
+    try {
+      while (true) {
+        const { done } = await reader.read();
+        if (done) break;
+      }
+    } catch {
+      // closed
+    }
+  })();
 }
 
 export function lastAcpActivity(updates: AcpUpdate[]) {
@@ -235,7 +260,7 @@ export async function callAcpHost(
   socketPath: string,
   method: string,
   params: unknown = {},
-  timeoutMs = 12_000,
+  timeoutMs = method === "prompt" ? ACP_PROMPT_TIMEOUT_MS : 12_000,
 ) {
   const id = crypto.randomUUID();
   return await new Promise<unknown>((resolve, reject) => {

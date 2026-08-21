@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { AcpClient } from "../src/acp";
+import { AcpClient, permissionOptionId } from "../src/acp";
 import { writeYaml } from "../src/config";
 import { Dex } from "../src/dex";
 import { createFixtureRepo } from "./helpers";
@@ -21,6 +21,20 @@ test("ACP client initializes a session and records updates", async () => {
   } finally {
     await client.close();
   }
+});
+
+test("permissionOptionId only selects allow options", () => {
+  expect(
+    permissionOptionId({
+      options: [
+        { optionId: "reject", kind: "reject_once" },
+        { optionId: "allow-once", kind: "allow_once" },
+      ],
+    }),
+  ).toBe("allow-once");
+  expect(permissionOptionId({ options: [{ optionId: "reject", kind: "reject_once" }] })).toBe(
+    undefined,
+  );
 });
 
 test("ACP client cancels permission requests without auto-allow", async () => {

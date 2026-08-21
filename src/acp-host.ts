@@ -76,6 +76,9 @@ async function handle(message: JsonRpcMessage) {
   throw new Error(`Unsupported host method ${message.method}`);
 }
 
+let server: ReturnType<typeof Bun.listen> | undefined;
+const buffers = new WeakMap<object, string>();
+
 async function shutdown() {
   try {
     await client.close();
@@ -83,7 +86,7 @@ async function shutdown() {
     // already gone
   }
   try {
-    server.stop(true);
+    server?.stop(true);
   } catch {
     // already stopped
   }
@@ -95,8 +98,19 @@ async function shutdown() {
   process.exit(0);
 }
 
-const buffers = new WeakMap<object, string>();
-const server = Bun.listen({
+process.on("SIGTERM", () => void shutdown());
+process.on("SIGINT", () => void shutdown());
+
+try {
+  await client.initialize();
+  await client.newSession(cwd);
+  writeTranscript();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  await shutdown();
+}
+
+server = Bun.listen({
   unix: socketPath,
   socket: {
     data(socket, data) {
@@ -136,15 +150,3 @@ const server = Bun.listen({
     },
   },
 });
-
-process.on("SIGTERM", () => void shutdown());
-process.on("SIGINT", () => void shutdown());
-
-try {
-  await client.initialize();
-  await client.newSession(cwd);
-  writeTranscript();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  await shutdown();
-}
