@@ -233,7 +233,7 @@ test(
   "ACP host parks permission requests until dex permit",
   async () => {
     const { root, home } = await createFixtureRepo();
-    const dex = await Dex.open({ cwd: root, home });
+    const dex = await Dex.open({ cwd: root, home, yes: false });
     try {
       const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
       await writeYaml(join(root, ".dex", "project.yaml"), {
@@ -250,7 +250,7 @@ test(
       const previous = process.env.DEX_ACP_STUB;
       delete process.env.DEX_ACP_STUB;
       try {
-        const starting = dex.start("MCP-482", { runtime: "acp" });
+        const starting = dex.start("MCP-482", { runtime: "acp", autoAllow: false });
         let pending: Awaited<ReturnType<Dex["pendingAcpPermission"]>>;
         for (let attempt = 0; attempt < 50; attempt++) {
           pending = await dex.pendingAcpPermission("MCP-482");
