@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { type AcpPermissionPrompt, callAcpHost } from "./acp";
+import { type AcpPermissionPrompt, asAcpPermission, callAcpHost } from "./acp";
 import { AgentRuntimeRegistry, acpSocket, resolveRuntime, sendUnsupported } from "./agents";
 import { buildBrief, buildFixBrief } from "./brief";
 import {
@@ -705,20 +705,41 @@ export class Dex {
   }
 
   async pendingAcpPermission(target?: string) {
+    const runs = await this.refreshAcpActivity(target);
+    for (const session of runs) {
+      const permission = asAcpPermission(session.metadata?.pendingPermission);
+      if (permission) return { session, permission };
+    }
+    return undefined;
+  }
+
+  async refreshAcpActivity(target?: string) {
     const runs = await this.runningAcpSessions(target);
+    const next: AgentSession[] = [];
     for (const session of runs) {
       try {
         const status = (await callAcpHost(acpSocket(session), "status", {}, 1_000)) as {
+          lastActivity?: string;
+          activities?: string[];
+          updates?: number;
+          permissions?: number;
           pendingPermission?: AcpPermissionPrompt;
         };
-        if (status.pendingPermission) {
-          return { session, permission: status.pendingPermission };
-        }
+        session.metadata = {
+          ...session.metadata,
+          lastActivity: status.lastActivity,
+          activities: status.activities,
+          updates: status.updates,
+          permissions: status.permissions,
+          pendingPermission: status.pendingPermission,
+        };
+        this.db.updateAgentRun(session);
+        next.push(this.db.getAgentRun(session.id) ?? session);
       } catch {
         // host not ready
       }
     }
-    return undefined;
+    return next;
   }
 
   async resolveAcpPermission(target: string, decision: "allow" | "deny" | { optionId: string }) {

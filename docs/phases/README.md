@@ -26,7 +26,7 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 15 | ACP JSON-RPC | done (initialize / session/new / session/prompt over stdio) |
 | 16 | Diff syntax highlighting | done (OpenTUI SyntaxStyle + tree-sitter filetypes) |
 | 17 | ACP keep-alive | done (`dex send` ACP-only, serialized host RPCs, live socket wait) |
-| 19 | TUI ACP permissions | done (overlay + `dex permit`, host parks `session/request_permission`) |
+| 20 | TUI agent session | done (stop from TUI, live ACP activity poll) |
 
 ## Definition of done for this milestone
 
