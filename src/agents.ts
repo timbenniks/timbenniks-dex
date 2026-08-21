@@ -1,6 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { acpHostPath, callAcpHost, unlinkSocket, waitForPath } from "./acp";
+import {
+  type AcpPermissionPrompt,
+  acpHostPath,
+  callAcpHost,
+  unlinkSocket,
+  waitForPath,
+} from "./acp";
 import { markdownSection } from "./brief";
 import type { LoadedProject } from "./config";
 import { type DexDb, id, now } from "./db";
@@ -332,7 +338,7 @@ export class AcpAgentRuntime implements AgentRuntime {
     const socket = join(input.worktreePath, ".dex", "acp.sock");
     const transcript = join(input.worktreePath, ".dex", "acp.json");
     const hostLog = join(input.worktreePath, ".dex", "acp-host.log");
-    const autoAllow = Boolean(input.yes);
+    const autoAllow = Boolean(input.autoAllow ?? input.yes);
     unlinkSocket(socket);
     const host = Bun.spawn(
       [
@@ -398,7 +404,7 @@ export class AcpAgentRuntime implements AgentRuntime {
 
   async send(sessionId: string, message: string) {
     const session = this.requireRunning(sessionId);
-    const socket = socketOf(session);
+    const socket = acpSocket(session);
     const prompted = (await callAcpHost(socket, "prompt", { text: message })) as HostPromptResult;
     session.metadata = {
       ...session.metadata,
@@ -447,7 +453,7 @@ export class AcpAgentRuntime implements AgentRuntime {
         hint: "Start the task with `--runtime acp` first.",
       });
     }
-    socketOf(session);
+    acpSocket(session);
     return session;
   }
 }
@@ -459,6 +465,7 @@ type HostPromptResult = {
   permissions?: number;
   lastActivity?: string;
   activities?: string[];
+  pendingPermission?: AcpPermissionPrompt;
 };
 
 export function sendUnsupported(runtime: RuntimeKind): never {
@@ -468,7 +475,7 @@ export function sendUnsupported(runtime: RuntimeKind): never {
   });
 }
 
-function socketOf(session: AgentSession) {
+export function acpSocket(session: AgentSession) {
   const socket = session.metadata?.socket;
   if (typeof socket !== "string") {
     throw new DexError("ACP session has no host socket.", { code: "ACP_HOST" });

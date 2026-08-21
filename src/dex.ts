@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { AgentRuntimeRegistry, resolveRuntime, sendUnsupported } from "./agents";
+import { type AcpPermissionPrompt, callAcpHost } from "./acp";
+import { AgentRuntimeRegistry, acpSocket, resolveRuntime, sendUnsupported } from "./agents";
 import { buildBrief, buildFixBrief } from "./brief";
 import {
   agentTemplates,
@@ -381,7 +382,10 @@ export class Dex {
     return { evidence, state, recommendation: recommend(evidence, state) };
   }
 
-  async start(taskId: string | undefined, options: { runtime?: RuntimeKind; yes?: boolean } = {}) {
+  async start(
+    taskId: string | undefined,
+    options: { runtime?: RuntimeKind; yes?: boolean; autoAllow?: boolean } = {},
+  ) {
     const project = await this.resolveProject();
     const idToUse = taskId ?? (await this.pickReadyTask(project));
     const snapshot = await this.task(idToUse, project);
@@ -438,7 +442,7 @@ export class Dex {
       branch: worktree.branch,
       prompt,
       command: project.config.agents.implementation.command,
-      yes: options.yes || this.yes,
+      ...this.agentAllow(options),
     });
     await this.emit({
       projectId: project.config.project.id,
@@ -466,7 +470,10 @@ export class Dex {
     };
   }
 
-  async fix(target: string | undefined, options: { runtime?: RuntimeKind; yes?: boolean } = {}) {
+  async fix(
+    target: string | undefined,
+    options: { runtime?: RuntimeKind; yes?: boolean; autoAllow?: boolean } = {},
+  ) {
     const project = await this.resolveProject();
     const snapshot = target
       ? await this.task(await this.resolveTarget(project, target), project)
@@ -500,7 +507,7 @@ export class Dex {
       branch: worktree.branch,
       prompt,
       command: project.config.agents.fix.command,
-      yes: options.yes || this.yes,
+      ...this.agentAllow(options),
     });
     await this.emit({
       projectId: project.config.project.id,
@@ -515,7 +522,10 @@ export class Dex {
     return { project, snapshot, session, joke: maybeJoke("fix") };
   }
 
-  async review(target: string | undefined, options: { runtime?: RuntimeKind } = {}) {
+  async review(
+    target: string | undefined,
+    options: { runtime?: RuntimeKind; yes?: boolean; autoAllow?: boolean } = {},
+  ) {
     const project = await this.resolveProject();
     const snapshot = target
       ? await this.task(await this.resolveTarget(project, target), project)
@@ -539,7 +549,7 @@ export class Dex {
       branch: worktree.branch,
       prompt,
       command: project.config.agents.review.command,
-      yes: this.yes,
+      ...this.agentAllow(options),
     });
     await this.emit({
       projectId: project.config.project.id,
@@ -694,6 +704,57 @@ export class Dex {
     return this.db.getAgentRun(selected.id) ?? selected;
   }
 
+  async pendingAcpPermission(target?: string) {
+    const runs = await this.runningAcpSessions(target);
+    for (const session of runs) {
+      try {
+        const status = (await callAcpHost(acpSocket(session), "status", {}, 1_000)) as {
+          pendingPermission?: AcpPermissionPrompt;
+        };
+        if (status.pendingPermission) {
+          return { session, permission: status.pendingPermission };
+        }
+      } catch {
+        // host not ready
+      }
+    }
+    return undefined;
+  }
+
+  async resolveAcpPermission(target: string, decision: "allow" | "deny" | { optionId: string }) {
+    const runs = await this.runningAcpSessions(target);
+    const session = runs[0];
+    if (!session) {
+      throw new DexError(`No running ACP session found for ${target}.`, {
+        code: "SESSION_UNKNOWN",
+        hint: "Start the task with `--runtime acp` first.",
+      });
+    }
+    const params =
+      decision === "allow" || decision === "deny"
+        ? { outcome: decision }
+        : { optionId: decision.optionId };
+    await callAcpHost(acpSocket(session), "permission", params, 4_000);
+    return this.db.getAgentRun(session.id) ?? session;
+  }
+
+  private async runningAcpSessions(target?: string) {
+    const project = await this.resolveProject();
+    return this.db
+      .listAgentRuns(project.config.project.id)
+      .filter(
+        (run) =>
+          run.runtime === "acp" &&
+          run.status === "running" &&
+          (!target || run.workItemId === target || run.id === target),
+      );
+  }
+
+  private agentAllow(options: { yes?: boolean; autoAllow?: boolean } = {}) {
+    const yes = Boolean(options.yes || this.yes);
+    return { yes, autoAllow: options.autoAllow ?? yes };
+  }
+
   async history(target?: string) {
     const project = await this.resolveProject();
     const taskId = target
@@ -787,7 +848,7 @@ export class Dex {
       branch: snapshot.evidence.worktree?.branch ?? "main",
       prompt,
       command: project.config.agents.ticket.command,
-      yes: options.yes || this.yes,
+      ...this.agentAllow(options),
     });
     await this.emit({
       projectId: project.config.project.id,

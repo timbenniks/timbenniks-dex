@@ -261,3 +261,25 @@ function tick(state: string) {
 function firstLine(text: string) {
   return text.split("\n")[0] ?? text;
 }
+
+export function permissionPrompt(input: {
+  taskId: string;
+  agent?: string;
+  title: string;
+  tool?: string;
+  options: Array<{ optionId: string; name: string; kind?: string }>;
+  selected: number;
+}) {
+  const lines = ["Permission", "", `${input.taskId}${input.agent ? ` · ${input.agent}` : ""}`];
+  lines.push(input.title);
+  if (input.tool) lines.push(input.tool);
+  lines.push("");
+  const options = input.options.length
+    ? input.options
+    : [{ optionId: "cancel", name: "Cancel", kind: "reject_once" }];
+  for (const [index, option] of options.entries()) {
+    lines.push(`${index === input.selected ? "▸ " : "  "}${option.name}`);
+  }
+  lines.push("", "y/↵ allow   n/esc deny   j/k select");
+  return lines.join("\n");
+}

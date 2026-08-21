@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 import {
   AcpClient,
+  type AcpPermissionOutcome,
   acpActivityLines,
+  describePermission,
   type JsonRpcMessage,
   lastAcpActivity,
+  permissionDecision,
   unlinkSocket,
 } from "./acp";
 
@@ -34,8 +37,25 @@ const agentBin = bin;
 
 unlinkSocket(socketPath);
 
-const client = AcpClient.spawn(agentBin, agentArgs, cwd, { autoAllow, timeoutMs: 20_000 });
+type ParkedPermission = {
+  params: unknown;
+  resolve: (outcome: AcpPermissionOutcome) => void;
+};
+
+let parked: ParkedPermission | undefined;
 let lastStopReason: string | undefined;
+
+const client = AcpClient.spawn(agentBin, agentArgs, cwd, {
+  autoAllow,
+  timeoutMs: 20_000,
+  onPermission: autoAllow
+    ? undefined
+    : (params) =>
+        new Promise((resolve) => {
+          parked = { params, resolve };
+          writeTranscript();
+        }),
+});
 
 function activityPayload() {
   const activities = acpActivityLines(client.updates);
@@ -46,6 +66,7 @@ function activityPayload() {
     lastActivity: lastAcpActivity(client.updates),
     activities,
     autoAllow,
+    pendingPermission: parked ? describePermission(parked.params) : undefined,
   };
 }
 
@@ -60,6 +81,7 @@ function writeTranscript() {
     lastActivity: lastAcpActivity(client.updates),
     activities: acpActivityLines(client.updates),
     autoAllow,
+    pendingPermission: parked ? describePermission(parked.params) : undefined,
   };
   void Bun.write(transcriptPath, `${JSON.stringify(payload, null, 2)}\n`);
 }
@@ -67,6 +89,15 @@ function writeTranscript() {
 async function handle(message: JsonRpcMessage) {
   if (message.method === "status") {
     return activityPayload();
+  }
+  if (message.method === "permission") {
+    if (!parked) throw new Error("No ACP permission request is pending.");
+    const decision = permissionParams(message.params);
+    const outcome = permissionDecision(parked.params, decision);
+    parked.resolve(outcome);
+    parked = undefined;
+    writeTranscript();
+    return { ok: true, outcome, ...activityPayload() };
   }
   if (message.method === "prompt") {
     const text = String((message.params as { text?: string } | undefined)?.text ?? "");
@@ -85,6 +116,15 @@ async function handle(message: JsonRpcMessage) {
   throw new Error(`Unsupported host method ${message.method}`);
 }
 
+function permissionParams(params: unknown): "allow" | "deny" | { optionId: string } {
+  if (!params || typeof params !== "object") return "deny";
+  const body = params as { outcome?: string; optionId?: string };
+  if (body.outcome === "cancelled" || body.outcome === "deny") return "deny";
+  if (typeof body.optionId === "string" && body.optionId) return { optionId: body.optionId };
+  if (body.outcome === "selected" || body.outcome === "allow") return "allow";
+  return "deny";
+}
+
 let server: ReturnType<typeof Bun.listen> | undefined;
 const buffers = new WeakMap<object, string>();
 let rpcQueue: Promise<void> = Promise.resolve();
@@ -94,7 +134,17 @@ function enqueueRpc(task: () => Promise<void>) {
   return rpcQueue;
 }
 
+function serializeMethod(method?: string) {
+  return method === "prompt" || method === "shutdown";
+}
+
 async function shutdown() {
+  try {
+    parked?.resolve({ outcome: "cancelled" });
+    parked = undefined;
+  } catch {
+    // already resolved
+  }
   try {
     await client.close();
   } catch {
@@ -131,13 +181,13 @@ server = Bun.listen({
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) continue;
-        void enqueueRpc(async () => {
-          let message: JsonRpcMessage;
-          try {
-            message = JSON.parse(trimmed) as JsonRpcMessage;
-          } catch {
-            return;
-          }
+        let message: JsonRpcMessage;
+        try {
+          message = JSON.parse(trimmed) as JsonRpcMessage;
+        } catch {
+          continue;
+        }
+        const run = async () => {
           try {
             const result = await handle(message);
             socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n`);
@@ -153,7 +203,9 @@ server = Bun.listen({
               })}\n`,
             );
           }
-        });
+        };
+        if (serializeMethod(message.method)) void enqueueRpc(run);
+        else void run();
       }
     },
     error() {

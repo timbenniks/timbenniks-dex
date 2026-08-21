@@ -94,7 +94,7 @@ Override the home directory with `DEX_HOME` (used by tests and CI).
 | `dex fix [target]` | Fix CI / comments / tests |
 | `dex approve [task]` | Record human approval |
 | `dex merge [task]` | Merge a ready PR and close Jira |
-| `dex sessions` / `attach` / `send` / `stop` | Native and ACP agent sessions |
+| `dex sessions` / `attach` / `send` / `permit` / `stop` | Native and ACP agent sessions |
 | `dex sync` | Refresh Jira + GitHub |
 | `dex history` | Timeline |
 | `dex auth jira` | Store a Jira token (Keychain on macOS) |

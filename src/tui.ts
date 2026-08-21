@@ -15,6 +15,7 @@ import {
   agentDetail,
   compactDetail,
   homeCopy,
+  permissionPrompt,
   prDetail,
   reviewTargets,
   workDetail,
@@ -25,6 +26,7 @@ import type { DexEvent, TaskSnapshot } from "./types";
 import { VERSION } from "./version";
 
 type Screen = "home" | "work" | "prs" | "agents" | "tests" | "history" | "projects" | "settings";
+type Overlay = "none" | "palette" | "inspect" | "diff" | "permission";
 
 const NAV: Screen[] = ["home", "work", "prs", "agents", "tests", "history", "projects", "settings"];
 
@@ -133,7 +135,7 @@ class DexTui {
   private navIndex = 0;
   private snapshots: TaskSnapshot[] = [];
   private events: DexEvent[] = [];
-  private overlay: "none" | "palette" | "inspect" | "diff" = "none";
+  private overlay: Overlay = "none";
   private paletteQuery = "";
   private paletteIndex = 0;
   private projectName = "Dex";
@@ -153,6 +155,15 @@ class DexTui {
   private findingIndex = 0;
   private theme: typeof THEME;
   private syntaxStyle?: SyntaxStyle;
+  private permission?: {
+    taskId: string;
+    agent?: string;
+    title: string;
+    tool?: string;
+    options: Array<{ optionId: string; name: string; kind?: string }>;
+  };
+  private permissionIndex = 0;
+  private pollTimer?: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly dex: Dex,
@@ -218,6 +229,7 @@ class DexTui {
     if ("setTerminalTitle" in renderer && typeof renderer.setTerminalTitle === "function") {
       renderer.setTerminalTitle(`Dex · v${VERSION}`);
     }
+    this.pollTimer = setInterval(() => void this.pollPermissions(), 400);
   }
 
   async refresh() {
@@ -237,6 +249,11 @@ class DexTui {
   handle(key: KeyEvent) {
     const name = key.name ?? "";
     const raw = (key as { sequence?: string; raw?: string }).sequence ?? "";
+
+    if (this.overlay === "permission") {
+      this.handlePermission(name);
+      return;
+    }
 
     if (this.overlay === "palette") {
       if (name === "escape") {
@@ -425,6 +442,80 @@ class DexTui {
     }
   }
 
+  private handlePermission(name: string) {
+    if (name === "escape" || name === "n") {
+      void this.answerPermission("deny");
+      return;
+    }
+    if (name === "y") {
+      void this.answerPermission("allow");
+      return;
+    }
+    const optionCount = this.permission?.options.length ?? 1;
+    if (name === "j" || name === "down") {
+      this.permissionIndex = Math.min(this.permissionIndex + 1, Math.max(0, optionCount - 1));
+      this.draw();
+      return;
+    }
+    if (name === "k" || name === "up") {
+      this.permissionIndex = Math.max(0, this.permissionIndex - 1);
+      this.draw();
+      return;
+    }
+    if (name === "return" || name === "enter") {
+      const option = this.permission?.options[this.permissionIndex];
+      if (!option || option.kind === "reject_once" || option.kind === "reject_always") {
+        void this.answerPermission("deny");
+      } else {
+        void this.answerPermission({ optionId: option.optionId });
+      }
+    }
+  }
+
+  private async answerPermission(decision: "allow" | "deny" | { optionId: string }) {
+    const taskId = this.permission?.taskId;
+    if (!taskId) return;
+    this.status = decision === "deny" ? "denied permission" : "allowed permission";
+    try {
+      await this.dex.resolveAcpPermission(taskId, decision);
+    } catch (error) {
+      this.status = error instanceof Error ? error.message : String(error);
+    }
+    this.overlay = "none";
+    this.permission = undefined;
+    this.draw();
+  }
+
+  private async pollPermissions() {
+    if (this.overlay === "palette" || this.overlay === "diff") return;
+    try {
+      const pending = await this.dex.pendingAcpPermission();
+      if (!pending) {
+        if (this.overlay === "permission") {
+          this.overlay = "none";
+          this.permission = undefined;
+          this.draw();
+        }
+        return;
+      }
+      this.permission = {
+        taskId: pending.session.workItemId,
+        agent: pending.session.agent,
+        title: pending.permission.title,
+        tool: pending.permission.tool,
+        options: pending.permission.options,
+      };
+      if (this.overlay !== "permission") {
+        this.overlay = "permission";
+        this.permissionIndex = 0;
+        this.status = `permission · ${pending.session.workItemId}`;
+      }
+      this.draw();
+    } catch {
+      // host not reachable
+    }
+  }
+
   private async action(
     kind: "start" | "fix" | "review" | "test" | "enrich" | "approve" | "merge" | "diff" | "attach",
   ) {
@@ -434,8 +525,8 @@ class DexTui {
     this.status = `${kind} ${id}…`;
     this.draw();
     try {
-      if (kind === "start") await this.dex.start(id, { yes: true });
-      if (kind === "fix") await this.dex.fix(id, { yes: true });
+      if (kind === "start") await this.dex.start(id, { yes: true, autoAllow: false });
+      if (kind === "fix") await this.dex.fix(id, { yes: true, autoAllow: false });
       if (kind === "review") await this.dex.review(id);
       if (kind === "test") await this.dex.test(id);
       if (kind === "enrich") await this.dex.enrich(id, { apply: true, yes: true });
@@ -611,6 +702,8 @@ class DexTui {
   }
 
   dispose() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
     this.unmountDiff();
     try {
       this.syntaxStyle?.destroy();
@@ -624,6 +717,18 @@ class DexTui {
     const attention = this.attentionRows().length;
     this.header.content = `Dex ─ ${this.projectName}                                          v${VERSION}`;
     this.nav.content = `  ${greeting()}  ${attention ? `${attention} need attention.` : "Quiet queue."}\n  ${NAV.map((item, index) => (index === this.navIndex ? `[${label(item)}]` : label(item))).join("   ")}`;
+
+    if (this.overlay === "permission" && this.permission) {
+      this.listBox.title = "Permission";
+      this.detailBox.title = this.permission.taskId;
+      this.list.content = permissionPrompt({
+        ...this.permission,
+        selected: this.permissionIndex,
+      });
+      this.detail.content = "The agent is waiting.\nAllow or deny this tool request.";
+      this.footer.content = `  ${this.status}\n  y allow  n deny  j/k select  ↵ confirm`;
+      return;
+    }
 
     if (this.overlay === "palette") {
       this.listBox.title = "Palette";
@@ -740,18 +845,14 @@ class DexTui {
   }
 }
 
-function inspectorTitle(screen: Screen, overlay: "none" | "palette" | "inspect" | "diff") {
+function inspectorTitle(screen: Screen, overlay: Overlay) {
   if (overlay === "inspect" && screen === "prs") return "PR detail";
   if (overlay === "inspect" && screen === "agents") return "Agent";
   if (overlay === "inspect") return "Work detail";
   return "Inspector";
 }
 
-function inspectorCopy(
-  snapshot: TaskSnapshot,
-  screen: Screen,
-  overlay: "none" | "palette" | "inspect" | "diff",
-) {
+function inspectorCopy(snapshot: TaskSnapshot, screen: Screen, overlay: Overlay) {
   if (overlay === "inspect" && screen === "prs") return prDetail(snapshot);
   if (overlay === "inspect" && screen === "agents") return agentDetail(snapshot);
   if (overlay === "inspect") return workDetail(snapshot);
