@@ -829,9 +829,10 @@ export class Dex {
     return await this.task(taskId, project);
   }
 
-  async merge(taskId: string, options: { yes?: boolean } = {}) {
+  async merge(taskId?: string, options: { yes?: boolean } = {}) {
     const project = await this.resolveProject();
-    const snapshot = await this.task(taskId, project);
+    const idToUse = taskId ?? (await this.pickMergeableTask(project));
+    const snapshot = await this.task(idToUse, project);
     if (snapshot.state !== "READY_TO_MERGE") {
       throw new DexError(`${snapshot.evidence.workItem.id} is not ready to merge.`, {
         code: "MERGE_NOT_READY",
@@ -845,8 +846,10 @@ export class Dex {
     if (!pr) {
       throw new DexError("No pull request to merge.", { code: "MERGE_NO_PR" });
     }
+    if (project.workflow.permissions.merge_pr !== "human") {
+      await this.permit(project, "merge_pr", options.yes);
+    }
     const host = await this.gitHost(project);
-    void options;
     const merged = await host.mergePullRequest(pr.number);
     this.db.upsertPullRequest(project.config.project.id, snapshot.evidence.workItem.id, merged);
     await this.emit({
@@ -857,22 +860,31 @@ export class Dex {
       summary: `Merged PR #${pr.number} for ${snapshot.evidence.workItem.id}`,
     });
     const doneStatus = project.workflow.workflow.transitions.on_merge.jira_status;
-    if (doneStatus) {
-      try {
-        await (await this.work(project)).transition(snapshot.evidence.workItem.id, doneStatus);
-        const updated = await (await this.work(project)).getWorkItem(snapshot.evidence.workItem.id);
-        this.db.upsertWorkItem(project.config.project.id, updated);
-        await this.emit({
-          projectId: project.config.project.id,
-          taskId: snapshot.evidence.workItem.id,
-          type: "task.transitioned",
-          summary: `Jira → ${doneStatus}`,
-        });
-      } catch (error) {
-        await this.log.warn("jira close skipped", { error: String(error) });
+    const closeTicket = project.workflow.permissions.close_ticket;
+    if (doneStatus && closeTicket !== "disabled") {
+      const allowed =
+        closeTicket === "human" || closeTicket === "automatic"
+          ? true
+          : await this.permit(project, "close_ticket", options.yes, true);
+      if (allowed) {
+        try {
+          await (await this.work(project)).transition(snapshot.evidence.workItem.id, doneStatus);
+          const updated = await (await this.work(project)).getWorkItem(
+            snapshot.evidence.workItem.id,
+          );
+          this.db.upsertWorkItem(project.config.project.id, updated);
+          await this.emit({
+            projectId: project.config.project.id,
+            taskId: snapshot.evidence.workItem.id,
+            type: "task.transitioned",
+            summary: `Jira → ${doneStatus}`,
+          });
+        } catch (error) {
+          await this.log.warn("jira close skipped", { error: String(error) });
+        }
       }
     }
-    return await this.task(taskId, project);
+    return await this.task(idToUse, project);
   }
 
   async emit(event: Omit<DexEvent, "id" | "timestamp"> & { timestamp?: string }) {
@@ -921,6 +933,19 @@ export class Dex {
       throw new DexError("No agent-ready task found.", {
         code: "TASK_NONE_READY",
         hint: "Pass a task id or run `dex tasks`.",
+      });
+    }
+    return ready.evidence.workItem.id;
+  }
+
+  private async pickMergeableTask(project: LoadedProject) {
+    await this.sync(Promise.resolve(project));
+    const snapshots = await this.snapshots(project);
+    const ready = snapshots.find((snapshot) => snapshot.state === "READY_TO_MERGE");
+    if (!ready) {
+      throw new DexError("No task is ready to merge.", {
+        code: "MERGE_NONE",
+        hint: "Approve a green PR first, or pass a task id.",
       });
     }
     return ready.evidence.workItem.id;
