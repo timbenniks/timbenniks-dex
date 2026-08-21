@@ -97,16 +97,20 @@ export class GithubProvider implements GitHostProvider {
       input.head,
       "--base",
       input.base,
-      "--json",
-      "number,url,title",
     ]);
-    const created = JSON.parse(result) as { number: number };
-    return await this.getPullRequest(created.number);
+    const url = result.match(/https?:\/\/\S+\/pull\/\d+/);
+    if (!url) {
+      throw new DexError("GitHub CLI created a pull request but returned no URL.", {
+        code: "GITHUB_GH",
+        hint: result || "Run `gh pr list` to find the new PR.",
+      });
+    }
+    return await this.getPullRequest(url[0]);
   }
 
   private async hydrate(row: GhPr): Promise<PullRequest> {
     const checks = await this.getChecks(row.number);
-    const conversations = await this.conversations(row.number);
+    const conversations = await this.conversations(row.number, row.url);
     return {
       number: row.number,
       title: row.title,
@@ -134,7 +138,73 @@ export class GithubProvider implements GitHostProvider {
     };
   }
 
-  private async conversations(pr: number): Promise<ReviewConversation[]> {
+  private async conversations(pr: number, url?: string): Promise<ReviewConversation[]> {
+    const threads = url ? await this.reviewThreads(url) : undefined;
+    if (threads) return threads;
+    return await this.reviewComments(pr);
+  }
+
+  private async reviewThreads(url: string): Promise<ReviewConversation[] | undefined> {
+    const query = `query($url: URI!) {
+      resource(url: $url) {
+        ... on PullRequest {
+          reviewThreads(first: 100) {
+            nodes {
+              isResolved
+              comments(first: 1) {
+                nodes { databaseId body path line author { login } }
+              }
+            }
+          }
+        }
+      }
+    }`;
+    const result = await runCommand(
+      "gh",
+      ["api", "graphql", ...this.repoArgs(), "-f", `query=${query}`, "-f", `url=${url}`],
+      { reject: false },
+    );
+    if (result.exitCode !== 0) return undefined;
+    try {
+      const parsed = JSON.parse(result.stdout) as {
+        data?: {
+          resource?: {
+            reviewThreads?: {
+              nodes?: Array<{
+                isResolved?: boolean;
+                comments?: {
+                  nodes?: Array<{
+                    databaseId?: number;
+                    body?: string;
+                    path?: string;
+                    line?: number;
+                    author?: { login?: string };
+                  }>;
+                };
+              }>;
+            };
+          };
+        };
+      };
+      const nodes = parsed.data?.resource?.reviewThreads?.nodes;
+      if (!nodes) return undefined;
+      return nodes.map((thread, index) => {
+        const comment = thread.comments?.nodes?.[0];
+        return {
+          id: String(comment?.databaseId ?? index),
+          file: comment?.path,
+          line: comment?.line,
+          body: comment?.body ?? "",
+          resolved: Boolean(thread.isResolved),
+          author: comment?.author?.login,
+        };
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async reviewComments(pr: number): Promise<ReviewConversation[]> {
     const result = await runCommand(
       "gh",
       ["api", `repos/{owner}/{repo}/pulls/${pr}/comments`, ...this.repoArgs()],

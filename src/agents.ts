@@ -228,6 +228,38 @@ export class TerminalAgentRuntime implements AgentRuntime {
   }
 }
 
+export async function reconcileAgentSession(
+  db: DexDb,
+  session: AgentSession,
+): Promise<AgentSession> {
+  if (session.status !== "running" || session.runtime !== "terminal") return session;
+  const alive = await terminalSessionAlive(session);
+  if (alive) return session;
+  const updated: AgentSession = { ...session, status: "completed", completedAt: now() };
+  db.updateAgentRun(updated);
+  return updated;
+}
+
+async function terminalSessionAlive(session: AgentSession) {
+  if (session.tmuxSession) {
+    const result = await runCommand("tmux", ["has-session", "-t", session.tmuxSession], {
+      reject: false,
+    });
+    return result.exitCode === 0;
+  }
+  if (session.pid) return pidAlive(session.pid);
+  return false;
+}
+
+function pidAlive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 export function resolveRuntime(
   project: LoadedProject,
   role: AgentRole,

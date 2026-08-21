@@ -1,6 +1,7 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { platform } from "node:os";
 import { dirname } from "node:path";
+import { DexError } from "./errors";
 import { runCommand } from "./process";
 
 export type CredentialStore = {
@@ -57,11 +58,17 @@ export class MacosKeychainStore implements CredentialStore {
   }
 
   async set(service: string, account: string, secret: string) {
-    await runCommand(
+    const result = await runCommand(
       "security",
       ["add-generic-password", "-U", "-s", service, "-a", account, "-w", secret],
       { reject: false },
     );
+    if (result.exitCode !== 0) {
+      throw new DexError("Could not store the credential in the macOS Keychain.", {
+        code: "KEYCHAIN_WRITE",
+        hint: result.stderr || "Unlock Keychain Access and retry `dex auth jira`.",
+      });
+    }
   }
 
   async delete(service: string, account: string) {

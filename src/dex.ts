@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { AgentRuntimeRegistry, resolveRuntime } from "./agents";
+import { AgentRuntimeRegistry, reconcileAgentSession, resolveRuntime } from "./agents";
 import { buildBrief, buildFixBrief } from "./brief";
 import {
   agentTemplates,
@@ -269,11 +269,7 @@ export class Dex {
     }
 
     try {
-      const prs = await (await this.gitHost(loaded)).listPullRequests();
-      for (const pr of prs) {
-        const workItemId = pr.linkedWorkItemIds[0] ?? extractWorkItemIds(pr.headRef)[0];
-        this.db.upsertPullRequest(loaded.config.project.id, workItemId, pr);
-      }
+      await this.refreshPullRequests(loaded);
     } catch (error) {
       remoteError ??= error instanceof Error ? error.message : String(error);
       await this.log.warn("github sync failed", { error: remoteError });
@@ -310,29 +306,23 @@ export class Dex {
       }
     }
 
-    const host = await this.gitHost(loaded);
-    const prs = this.db.listPullRequests(loaded.config.project.id);
-    let pr = prs.find(
-      (itemPr) => itemPr.linkedWorkItemIds.includes(item.id) || itemPr.headRef.includes(item.id),
-    );
     try {
-      const live = await host.listPullRequests();
-      for (const livePr of live)
-        this.db.upsertPullRequest(loaded.config.project.id, livePr.linkedWorkItemIds[0], livePr);
-      pr =
-        live.find(
-          (itemPr) =>
-            itemPr.linkedWorkItemIds.includes(item.id) || itemPr.headRef.includes(item.id),
-        ) ?? pr;
+      await this.refreshPullRequests(loaded);
     } catch {
       // cached
     }
+    const pr = this.db
+      .listPullRequests(loaded.config.project.id)
+      .find(
+        (itemPr) => itemPr.linkedWorkItemIds.includes(item.id) || itemPr.headRef.includes(item.id),
+      );
+    const agent = (await this.liveAgentRuns(loaded.config.project.id, item.id))[0];
 
     const evidence = {
       workItem: item,
       readiness: assessReadiness(item),
       worktree: this.db.activeWorktree(loaded.config.project.id, item.id),
-      agent: this.db.latestAgentRun(loaded.config.project.id, item.id),
+      agent,
       tests: this.db.listTestRuns(loaded.config.project.id, item.id),
       pr,
       findings: this.db.listFindings(loaded.config.project.id, item.id),
@@ -350,9 +340,9 @@ export class Dex {
     const idToUse = taskId ?? (await this.pickReadyTask(project));
     const snapshot = await this.task(idToUse, project);
     const item = snapshot.evidence.workItem;
-    const active = this.db
-      .listAgentRuns(project.config.project.id, item.id)
-      .find((run) => run.status === "running");
+    const active = (await this.liveAgentRuns(project.config.project.id, item.id)).find(
+      (run) => run.status === "running",
+    );
     if (active) {
       throw new DexError(`${item.id} already has an active agent session.`, {
         code: "TASK_ALREADY_ACTIVE",
@@ -474,7 +464,12 @@ export class Dex {
     if (session.status === "completed") {
       await this.sync(Promise.resolve(project));
     }
-    return { project, snapshot, session, joke: maybeJoke("fix") };
+    return {
+      project,
+      snapshot: await this.task(item.id, project),
+      session,
+      joke: maybeJoke("fix"),
+    };
   }
 
   async review(target: string | undefined, options: { runtime?: RuntimeKind } = {}) {
@@ -565,14 +560,14 @@ export class Dex {
 
   async sessions(project?: LoadedProject) {
     const loaded = project ?? (await this.resolveProject());
-    return this.db.listAgentRuns(loaded.config.project.id);
+    return await this.liveAgentRuns(loaded.config.project.id);
   }
 
   async attach(target?: string) {
     const project = await this.resolveProject();
-    const runs = this.db
-      .listAgentRuns(project.config.project.id)
-      .filter((run) => run.status === "running");
+    const runs = (await this.liveAgentRuns(project.config.project.id)).filter(
+      (run) => run.status === "running",
+    );
     const selected = target
       ? runs.find((run) => run.workItemId === target || run.id === target)
       : runs.length === 1
@@ -645,6 +640,53 @@ export class Dex {
       timestamp: event.timestamp ?? now(),
       ...event,
     });
+  }
+
+  private async refreshPullRequests(loaded: LoadedProject) {
+    const host = await this.gitHost(loaded);
+    const projectId = loaded.config.project.id;
+    const live = await host.listPullRequests();
+    const seen = new Set<number>();
+    for (const pr of live) {
+      seen.add(pr.number);
+      this.db.upsertPullRequest(
+        projectId,
+        pr.linkedWorkItemIds[0] ?? extractWorkItemIds(pr.headRef)[0],
+        pr,
+      );
+    }
+    for (const cached of this.db.listPullRequests(projectId)) {
+      if (seen.has(cached.number) || cached.state !== "open") continue;
+      try {
+        const fresh = await host.getPullRequest(cached.number);
+        this.db.upsertPullRequest(
+          projectId,
+          fresh.linkedWorkItemIds[0] ?? extractWorkItemIds(fresh.headRef)[0],
+          fresh,
+        );
+      } catch {
+        // keep the cached row
+      }
+    }
+  }
+
+  private async liveAgentRuns(projectId: string, workItemId?: string) {
+    const runs = this.db.listAgentRuns(projectId, workItemId);
+    const next: AgentSession[] = [];
+    for (const run of runs) {
+      const updated = await reconcileAgentSession(this.db, run);
+      if (run.status === "running" && updated.status === "completed") {
+        await this.emit({
+          projectId: updated.projectId,
+          taskId: updated.workItemId,
+          sessionId: updated.id,
+          type: "agent.completed",
+          summary: `${updated.agent} finished ${updated.role}`,
+        });
+      }
+      next.push(updated);
+    }
+    return next;
   }
 
   private async permit(

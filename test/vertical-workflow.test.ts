@@ -50,6 +50,8 @@ test(
 
       const fixed = await dex.fix("MCP-469", { runtime: "stub", yes: true });
       expect(fixed.session.status).toBe("completed");
+      expect(fixed.snapshot.state).toBe("HUMAN_REVIEW");
+      expect(fixed.snapshot.evidence.pr?.conversations.every((item) => item.resolved)).toBe(true);
 
       const afterFix = await dex.task("MCP-469");
       expect(afterFix.evidence.pr?.conversations.every((item) => item.resolved)).toBe(true);
@@ -70,6 +72,48 @@ test(
   },
   { timeout: 30_000 },
 );
+
+test("merged pull requests refresh into DONE", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
+    const before = await dex.task("MCP-469", project);
+    expect(before.evidence.pr?.state).toBe("open");
+    const host = await dex.gitHost(project);
+    const pr = await host.getPullRequest(before.evidence.pr!.number);
+    pr.state = "merged";
+    const after = await dex.task("MCP-469", project);
+    expect(after.evidence.pr?.state).toBe("merged");
+    expect(after.state).toBe("DONE");
+  } finally {
+    dex.close();
+  }
+});
+
+test("terminal sessions complete when the process is gone", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
+    dex.db.insertAgentRun({
+      id: "dead-session",
+      projectId: project.config.project.id,
+      workItemId: "MCP-482",
+      runtime: "terminal",
+      agent: "claude",
+      role: "implementation",
+      status: "running",
+      pid: 999_999_999,
+      startedAt: new Date().toISOString(),
+    });
+    const snapshot = await dex.task("MCP-482", project);
+    expect(snapshot.evidence.agent?.status).toBe("completed");
+    expect(snapshot.state).not.toBe("IMPLEMENTING");
+  } finally {
+    dex.close();
+  }
+});
 
 test("human merge permission is not automatic", async () => {
   const { root, home } = await createFixtureRepo();
