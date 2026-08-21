@@ -84,11 +84,20 @@ test("PR detail shows stack, failing checks, and review comments", () => {
   expect(text).toContain("D Diff");
 });
 
-test("home copy lists attention items and the next action", () => {
-  const home = homeCopy([snapshot()], []);
-  expect(home.list).toContain("MCP-469");
-  expect(home.detail).toContain("Next");
-  expect(home.detail).toContain("fix");
+test("home copy lists attention items and follows selection", () => {
+  const first = snapshot();
+  const second = snapshot();
+  second.evidence.workItem = {
+    ...second.evidence.workItem,
+    id: "MCP-482",
+    title: "Profile discovery",
+  };
+  const home = homeCopy([first, second], [], 1);
+  expect(home.list).toContain("▸ MCP-482");
+  expect(home.list).toContain("  MCP-469");
+  expect(home.detail).toContain("MCP-482");
+  expect(home.detail).toContain("Suggested");
+  expect(home.current?.evidence.workItem.id).toBe("MCP-482");
 });
 
 test("compact detail stays shorter than work detail", () => {

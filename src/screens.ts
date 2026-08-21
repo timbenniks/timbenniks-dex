@@ -161,38 +161,37 @@ export function agentDetail(snapshot: TaskSnapshot) {
   ].join("\n");
 }
 
-export function homeCopy(snapshots: TaskSnapshot[], events: DexEvent[]) {
+export function homeCopy(snapshots: TaskSnapshot[], events: DexEvent[], selected = 0) {
   const attention = snapshots.filter((snapshot) =>
     ["FIXING", "FAILED", "BLOCKED", "HUMAN_REVIEW"].includes(snapshot.state),
   );
-  const next = [...snapshots].sort(
-    (left, right) => left.recommendation.priority - right.recommendation.priority,
-  )[0];
+  const current =
+    attention[Math.min(Math.max(0, selected), Math.max(0, attention.length - 1))] ??
+    [...snapshots].sort(
+      (left, right) => left.recommendation.priority - right.recommendation.priority,
+    )[0];
   const list = attention.length
     ? attention
-        .map((snapshot) => {
+        .map((snapshot, index) => {
           const item = snapshot.evidence.workItem;
-          return `${item.id}  ${stateLabel(snapshot.state)}\n    ${item.title}`;
+          const prefix = index === selected ? "▸ " : "  ";
+          return `${prefix}${item.id}  ${stateLabel(snapshot.state)}\n    ${item.title}`;
         })
         .join("\n")
     : "Quiet queue.\nNothing needs attention.";
-  const detail = [
-    next
-      ? `Next\n${next.evidence.workItem.id}  ${next.recommendation.action}\n${next.recommendation.reason}`
-      : "No recommended action.",
-    "",
-    "Recent",
-    ...(events.length
-      ? events.slice(0, 8).map((event) => {
-          const time = new Date(event.timestamp).toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
-          return `${time}  ${event.summary}`;
-        })
-      : ["(none)"]),
-  ].join("\n");
-  return { list, detail, attention };
+  const recent = events.length
+    ? events.slice(0, 8).map((event) => {
+        const time = new Date(event.timestamp).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        return `${time}  ${event.summary}`;
+      })
+    : ["(none)"];
+  const detail = current
+    ? [compactDetail(current), "", "Recent", ...recent].join("\n")
+    : ["No recommended action.", "", "Recent", ...recent].join("\n");
+  return { list, detail, attention, current };
 }
 
 export function reviewTargets(snapshot: TaskSnapshot): ReviewTarget[] {
