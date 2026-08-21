@@ -388,6 +388,13 @@ export class DexDb {
     return rows.map(mapAgent);
   }
 
+  getAgentRun(id: string) {
+    const row = this.sqlite
+      .query<AgentRow, [string]>("SELECT * FROM agent_runs WHERE id = ?")
+      .get(id);
+    return row ? mapAgent(row) : undefined;
+  }
+
   latestAgentRun(projectId: string, workItemId: string) {
     return this.listAgentRuns(projectId, workItemId)[0];
   }

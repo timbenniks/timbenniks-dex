@@ -148,7 +148,7 @@ export function agentDetail(snapshot: TaskSnapshot) {
   if (!agent) return "No agent session.";
   const elapsed = Date.now() - new Date(agent.startedAt).getTime();
   const minutes = Math.max(0, Math.round(elapsed / 60000));
-  return [
+  const lines = [
     agent.agent,
     "",
     `Task        ${snapshot.evidence.workItem.id}`,
@@ -158,7 +158,14 @@ export function agentDetail(snapshot: TaskSnapshot) {
     `Elapsed     ${minutes}m`,
     `Worktree    ${snapshot.evidence.worktree?.path ?? "none"}`,
     `Branch      ${snapshot.evidence.worktree?.branch ?? "none"}`,
-  ].join("\n");
+  ];
+  const activity =
+    typeof agent.metadata?.lastActivity === "string" ? agent.metadata.lastActivity : undefined;
+  if (activity) lines.push(`Activity    ${activity}`);
+  if (typeof agent.metadata?.updates === "number") {
+    lines.push(`Updates     ${agent.metadata.updates}`);
+  }
+  return lines.join("\n");
 }
 
 export function homeCopy(snapshots: TaskSnapshot[], events: DexEvent[], selected = 0) {

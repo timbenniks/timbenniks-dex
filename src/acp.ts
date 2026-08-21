@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { DexError } from "./errors";
 import { VERSION } from "./version";
 
@@ -35,6 +36,7 @@ export class AcpClient {
     private readonly stdout: ReadableStream<Uint8Array>,
     private readonly child: { kill(): void; exited: Promise<unknown>; pid?: number },
     private readonly timeoutMs = 8_000,
+    readonly autoAllow = false,
   ) {
     this.pid = child.pid;
     void this.readLoop();
@@ -43,7 +45,12 @@ export class AcpClient {
     });
   }
 
-  static spawn(command: string, args: string[], cwd: string, timeoutMs?: number) {
+  static spawn(
+    command: string,
+    args: string[],
+    cwd: string,
+    options: { timeoutMs?: number; autoAllow?: boolean } = {},
+  ) {
     const child = Bun.spawn([command, ...args], {
       cwd,
       stdin: "pipe",
@@ -54,7 +61,13 @@ export class AcpClient {
       child.kill();
       throw new DexError("ACP agent did not provide stdio.", { code: "ACP_STDIO" });
     }
-    return new AcpClient(child.stdin, child.stdout, child, timeoutMs);
+    return new AcpClient(
+      child.stdin,
+      child.stdout,
+      child,
+      options.timeoutMs,
+      options.autoAllow ?? false,
+    );
   }
 
   async initialize() {
@@ -163,7 +176,7 @@ export class AcpClient {
   private async handleIncoming(message: JsonRpcMessage) {
     if (message.method === "session/request_permission") {
       this.permissions.push(message.params);
-      const optionId = permissionOptionId(message.params);
+      const optionId = this.autoAllow ? permissionOptionId(message.params) : undefined;
       await this.send({
         jsonrpc: "2.0",
         id: message.id,
@@ -194,3 +207,88 @@ function permissionOptionId(params: unknown) {
   );
   return allow?.optionId;
 }
+
+export function lastAcpActivity(updates: AcpUpdate[]) {
+  for (let index = updates.length - 1; index >= 0; index--) {
+    const params = updates[index]?.params as
+      | { update?: { content?: { text?: string }; sessionUpdate?: string } }
+      | undefined;
+    const text = params?.update?.content?.text?.trim();
+    if (text) return text.split("\n")[0]!.slice(0, 120);
+    if (params?.update?.sessionUpdate) return params.update.sessionUpdate;
+  }
+}
+
+export async function waitForPath(path: string, timeoutMs = 8_000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (existsSync(path)) return;
+    await Bun.sleep(40);
+  }
+  throw new DexError("ACP host did not become ready.", {
+    code: "ACP_HOST",
+    hint: "Check .dex/acp-host.log in the worktree.",
+  });
+}
+
+export async function callAcpHost(
+  socketPath: string,
+  method: string,
+  params: unknown = {},
+  timeoutMs = 12_000,
+) {
+  const id = crypto.randomUUID();
+  return await new Promise<unknown>((resolve, reject) => {
+    let buffer = "";
+    let settled = false;
+    let connection: { end(): void } | undefined;
+    const finish = (error?: Error, value?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        connection?.end();
+      } catch {
+        // already closed
+      }
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new Error(`ACP host ${method} timed out`)), timeoutMs);
+    void Bun.connect({
+      unix: socketPath,
+      socket: {
+        open(socket) {
+          connection = socket;
+          socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        },
+        data(_socket, data) {
+          buffer += new TextDecoder().decode(data);
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            let message: JsonRpcMessage;
+            try {
+              message = JSON.parse(trimmed) as JsonRpcMessage;
+            } catch {
+              continue;
+            }
+            if (message.id !== id) continue;
+            if (message.error) finish(new Error(message.error.message));
+            else finish(undefined, message.result);
+          }
+        },
+        error(_socket, error) {
+          finish(error);
+        },
+        close() {
+          if (!settled) finish(new Error("ACP host closed"));
+        },
+      },
+    }).catch((error) => finish(error instanceof Error ? error : new Error(String(error))));
+  });
+}
+
+export const acpHostPath = `${import.meta.dir}/acp-host.ts`;

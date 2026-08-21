@@ -442,6 +442,27 @@ const attach = defineCommand({
   },
 });
 
+const send = defineCommand({
+  meta: { name: "send", description: "Send a follow-up prompt to a running ACP session" },
+  args: {
+    target: { type: "positional", description: "Task id", required: true },
+    message: { type: "positional", description: "Follow-up text", required: true },
+    json: jsonArg,
+  },
+  async run({ args }) {
+    await withDex({}, async (dex) => {
+      const session = await dex.send(args.target, args.message);
+      if (args.json) jsonOut(session);
+      else {
+        console.log(`Sent to ${session.workItemId} (${session.agent}).`);
+        if (typeof session.metadata?.lastActivity === "string") {
+          console.log(session.metadata.lastActivity);
+        }
+      }
+    });
+  },
+});
+
 const stop = defineCommand({
   meta: { name: "stop", description: "Stop an agent session" },
   args: {
@@ -594,6 +615,7 @@ const main = defineCommand({
     test,
     sessions,
     attach,
+    send,
     stop,
     sync,
     auth,
