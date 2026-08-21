@@ -1,6 +1,12 @@
 # Dex docs
 
-Human-facing guides for Dex v1. Read them in order if you are new; jump if you already know the loop.
+The searchable documentation site is VitePress in [`website/`](../website/README.md):
+
+```bash
+bun run docs:dev
+```
+
+These Markdown files are the same material for GitHub browsing. Read them in order if you are new; jump if you already know the loop.
 
 | Guide | What it covers |
 | --- | --- |
