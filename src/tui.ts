@@ -2,11 +2,22 @@ import {
   BoxRenderable,
   type CliRenderer,
   createCliRenderer,
+  DiffRenderable,
   type KeyEvent,
+  ScrollBoxRenderable,
   TextRenderable,
 } from "@opentui/core";
 import type { Dex } from "./dex";
+import { type DiffFile, filetypeFromPath, splitDiffFiles } from "./diff";
 import { greeting } from "./personality";
+import {
+  agentDetail,
+  compactDetail,
+  homeCopy,
+  prDetail,
+  reviewTargets,
+  workDetail,
+} from "./screens";
 import { stateLabel } from "./state";
 import type { DexEvent, TaskSnapshot } from "./types";
 import { VERSION } from "./version";
@@ -24,6 +35,7 @@ const PALETTE = [
   { id: "approve", label: "Record human approval" },
   { id: "merge", label: "Merge a ready PR" },
   { id: "diff", label: "Show PR diff" },
+  { id: "attach", label: "Attach to the running agent" },
   { id: "sync", label: "Refresh Jira and GitHub" },
   { id: "quit", label: "Quit Dex" },
 ];
@@ -118,7 +130,7 @@ class DexTui {
   private navIndex = 0;
   private snapshots: TaskSnapshot[] = [];
   private events: DexEvent[] = [];
-  private overlay: "none" | "palette" | "inspect" = "none";
+  private overlay: "none" | "palette" | "inspect" | "diff" = "none";
   private paletteQuery = "";
   private paletteIndex = 0;
   private projectName = "Dex";
@@ -126,15 +138,24 @@ class DexTui {
   private root: BoxRenderable;
   private header: TextRenderable;
   private nav: TextRenderable;
+  private listBox: BoxRenderable;
+  private detailBox: BoxRenderable;
   private list: TextRenderable;
   private detail: TextRenderable;
   private footer: TextRenderable;
+  private diffScroll?: ScrollBoxRenderable;
+  private diffView?: DiffRenderable;
+  private diffFiles: DiffFile[] = [];
+  private diffFileIndex = 0;
+  private findingIndex = 0;
+  private theme: typeof THEME;
 
   constructor(
     private readonly dex: Dex,
     private readonly renderer: CliRenderer,
     theme = THEME,
   ) {
+    this.theme = theme;
     this.root = new BoxRenderable(renderer, {
       id: "root",
       width: "100%",
@@ -171,8 +192,10 @@ class DexTui {
       padding: 1,
       title: "Inspector",
     });
+    this.listBox = listBox;
+    this.detailBox = detailBox;
     this.list = new TextRenderable(renderer, { id: "list", fg: theme.fg });
-    this.detail = new TextRenderable(renderer, { id: "detail", fg: theme.fg });
+    this.detail = new TextRenderable(renderer, { id: "detail", fg: theme.fg, flexGrow: 1 });
     listBox.add(this.list);
     detailBox.add(this.detail);
     body.add(listBox);
@@ -255,6 +278,46 @@ class DexTui {
       return;
     }
 
+    if (this.overlay === "diff") {
+      if (name === "escape" || name === "d") {
+        this.unmountDiff();
+        this.overlay = "inspect";
+        this.draw();
+        return;
+      }
+      if (name === "n") {
+        this.cycleFinding(1);
+        return;
+      }
+      if (name === "p") {
+        this.cycleFinding(-1);
+        return;
+      }
+      if ((name === "j" || name === "down") && this.diffFiles.length > 1) {
+        this.diffFileIndex = Math.min(
+          this.diffFileIndex + 1,
+          Math.max(0, this.diffFiles.length - 1),
+        );
+        this.remountDiff();
+        this.draw();
+        return;
+      }
+      if ((name === "k" || name === "up") && this.diffFiles.length > 1) {
+        this.diffFileIndex = Math.max(0, this.diffFileIndex - 1);
+        this.remountDiff();
+        this.draw();
+        return;
+      }
+      if (name === "j" || name === "down") {
+        this.diffScroll?.scrollBy(1);
+        return;
+      }
+      if (name === "k" || name === "up") {
+        this.diffScroll?.scrollBy(-1);
+        return;
+      }
+    }
+
     if (name === "q") {
       this.renderer.destroy();
       return;
@@ -271,18 +334,36 @@ class DexTui {
       this.draw();
       return;
     }
-    if (name === "i" || name === "space") {
+    if (name === "i" || name === "space" || name === "return" || name === "enter") {
       this.overlay = this.overlay === "inspect" ? "none" : "inspect";
       this.draw();
       return;
     }
+    if (name === "d") {
+      void this.action("diff");
+      return;
+    }
+    if (name === "n") {
+      this.cycleFinding(1);
+      return;
+    }
+    if (name === "p") {
+      this.cycleFinding(-1);
+      return;
+    }
+    if (name === "a") {
+      void this.action("attach");
+      return;
+    }
     if (name === "?") {
       this.status =
-        "j/k move · / palette · i inspect · s start · e enrich · f fix · r review · t test · y approve · q quit";
+        "j/k move · enter detail · d diff · n/p findings · / palette · s start · e enrich · f fix · r review · t test · y approve · q quit";
       this.draw();
       return;
     }
     if (name === "tab") {
+      this.unmountDiff();
+      this.overlay = "none";
       this.navIndex = (this.navIndex + 1) % NAV.length;
       this.screen = NAV[this.navIndex]!;
       this.selected = 0;
@@ -336,7 +417,7 @@ class DexTui {
   }
 
   private async action(
-    kind: "start" | "fix" | "review" | "test" | "enrich" | "approve" | "merge" | "diff",
+    kind: "start" | "fix" | "review" | "test" | "enrich" | "approve" | "merge" | "diff" | "attach",
   ) {
     const snapshot = this.rows()[this.selected];
     if (!snapshot) return;
@@ -351,8 +432,17 @@ class DexTui {
       if (kind === "enrich") await this.dex.enrich(id, { apply: true, yes: true });
       if (kind === "approve") await this.dex.approve(id);
       if (kind === "merge") await this.dex.merge(id, { yes: true });
-      if (kind === "diff") this.overlay = "inspect";
-      await this.refresh();
+      if (kind === "attach") await this.dex.attach(id);
+      if (kind === "diff") {
+        const result = await this.dex.diff(id);
+        this.diffFiles = splitDiffFiles(result.raw);
+        this.diffFileIndex = 0;
+        this.findingIndex = 0;
+        this.overlay = "diff";
+        this.remountDiff();
+      } else {
+        await this.refresh();
+      }
       this.status = `${kind} ${id} done`;
     } catch (error) {
       this.status = error instanceof Error ? error.message : String(error);
@@ -388,13 +478,15 @@ class DexTui {
       id === "enrich" ||
       id === "approve" ||
       id === "merge" ||
-      id === "diff"
+      id === "diff" ||
+      id === "attach"
     ) {
       await this.action(id);
     }
   }
 
   private rows() {
+    if (this.screen === "home") return this.attentionRows();
     if (this.screen === "prs") return this.snapshots.filter((snapshot) => snapshot.evidence.pr);
     if (this.screen === "agents")
       return this.snapshots.filter((snapshot) => snapshot.evidence.agent);
@@ -404,18 +496,118 @@ class DexTui {
   }
 
   private listLength() {
+    if (this.overlay === "diff") return Math.max(1, this.diffFiles.length);
     if (this.screen === "history") return Math.min(20, this.events.length);
+    if (this.screen === "home") {
+      return Math.max(1, this.attentionRows().length);
+    }
     return this.rows().length;
   }
 
-  draw() {
-    const attention = this.snapshots.filter((snapshot) =>
+  private attentionRows() {
+    return this.snapshots.filter((snapshot) =>
       ["FIXING", "FAILED", "BLOCKED", "HUMAN_REVIEW"].includes(snapshot.state),
-    ).length;
+    );
+  }
+
+  private cycleFinding(delta: number) {
+    const snapshot = this.rows()[this.selected];
+    if (!snapshot) return;
+    const targets = reviewTargets(snapshot);
+    if (!targets.length) {
+      this.status = "No findings to jump to.";
+      this.draw();
+      return;
+    }
+    this.findingIndex = (this.findingIndex + delta + targets.length) % targets.length;
+    const target = targets[this.findingIndex]!;
+    this.status = `${target.file ?? "finding"}:${target.line ?? "?"}  ${target.title}`;
+    if (this.overlay === "diff" && target.file) {
+      const fileIndex = this.diffFiles.findIndex(
+        (file) => file.path === target.file || file.path.endsWith(target.file ?? ""),
+      );
+      if (fileIndex >= 0) this.diffFileIndex = fileIndex;
+      this.remountDiff();
+    } else if (this.overlay === "none") {
+      this.overlay = "inspect";
+    }
+    this.draw();
+  }
+
+  private remountDiff() {
+    this.unmountDiff();
+    const file = this.diffFiles[this.diffFileIndex] ?? this.diffFiles[0];
+    const raw = file?.raw ?? "";
+    this.detail.visible = false;
+    try {
+      this.diffScroll = new ScrollBoxRenderable(this.renderer, {
+        id: "diff-scroll",
+        flexGrow: 1,
+        scrollX: false,
+        scrollY: true,
+        stickyScroll: false,
+      });
+      this.diffView = new DiffRenderable(this.renderer, {
+        id: "diff-view",
+        diff: raw,
+        showLineNumbers: true,
+        view: "unified",
+        filetype: filetypeFromPath(file?.path ?? ""),
+        addedBg: "#1f3a2a",
+        removedBg: "#3a1f28",
+        flexGrow: 1,
+      });
+      this.diffScroll.add(this.diffView);
+      this.detailBox.add(this.diffScroll);
+      this.highlightCurrentFinding();
+    } catch (error) {
+      this.detail.visible = true;
+      this.detail.content = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  private highlightCurrentFinding() {
+    const snapshot = this.rows()[this.selected];
+    const target = snapshot ? reviewTargets(snapshot)[this.findingIndex] : undefined;
+    if (!this.diffView || !target?.line) return;
+    try {
+      this.diffView.clearAllLineColors();
+      this.diffView.highlightLines(Math.max(0, target.line - 1), target.line, this.theme.warn);
+    } catch {
+      // line mapping is best-effort
+    }
+  }
+
+  private unmountDiff() {
+    if (this.diffView) {
+      try {
+        this.diffScroll?.remove(this.diffView);
+        this.diffView.destroyRecursively();
+      } catch {
+        // already torn down
+      }
+    }
+    if (this.diffScroll) {
+      try {
+        this.detailBox.remove(this.diffScroll);
+        this.diffScroll.destroyRecursively();
+      } catch {
+        // already torn down
+      }
+    }
+    this.diffView = undefined;
+    this.diffScroll = undefined;
+    this.detail.visible = true;
+  }
+
+  draw() {
+    const attention = this.attentionRows().length;
     this.header.content = `Dex ─ ${this.projectName}                                          v${VERSION}`;
     this.nav.content = `  ${greeting()}  ${attention ? `${attention} need attention.` : "Quiet queue."}\n  ${NAV.map((item, index) => (index === this.navIndex ? `[${label(item)}]` : label(item))).join("   ")}`;
 
     if (this.overlay === "palette") {
+      this.listBox.title = "Palette";
+      this.detailBox.title = "Command";
       this.list.content =
         this.paletteHits()
           .map(
@@ -428,7 +620,21 @@ class DexTui {
       return;
     }
 
+    if (this.overlay === "diff") {
+      this.listBox.title = "Files";
+      this.detailBox.title = this.diffFiles[this.diffFileIndex]?.path ?? "Diff";
+      this.list.content = this.diffFiles.length
+        ? this.diffFiles
+            .map((file, index) => `${index === this.diffFileIndex ? "▸ " : "  "}${file.path}`)
+            .join("\n")
+        : "No diff files.";
+      this.footer.content = `  ${this.status}\n  j/k files  n/p findings  d/esc back`;
+      return;
+    }
+
     if (this.screen === "settings") {
+      this.listBox.title = "Settings";
+      this.detailBox.title = "Appearance";
       this.list.content = [
         `Theme          ${this.dex.global.appearance.theme}`,
         `Motion         ${this.dex.global.appearance.reduced_motion ? "reduced" : "full"}`,
@@ -437,11 +643,13 @@ class DexTui {
       ].join("\n");
       this.detail.content =
         "Settings live in the Dex config file.\nAppearance.theme: auto | dark | light | midnight | high-contrast";
-      this.footer.content = `  ${this.status}\n  j/k  / palette  i inspect  m merge  y approve  q quit`;
+      this.footer.content = `  ${this.status}\n  j/k  / palette  q quit`;
       return;
     }
 
     if (this.screen === "projects") {
+      this.listBox.title = "Projects";
+      this.detailBox.title = "Project";
       const projects = this.dex.db.listProjects();
       this.list.content = projects.length
         ? projects.map((project) => `${project.name}\n    ${project.rootPath}`).join("\n")
@@ -451,8 +659,19 @@ class DexTui {
       return;
     }
 
-    const rows = this.rows();
+    if (this.screen === "home") {
+      this.listBox.title = "Attention";
+      this.detailBox.title = "Home";
+      const home = homeCopy(this.snapshots, this.events);
+      this.list.content = home.list;
+      this.detail.content = home.detail;
+      this.footer.content = `  ${this.status}\n  tab screens  / palette  ↵ detail  d diff  q quit`;
+      return;
+    }
+
     if (this.screen === "history") {
+      this.listBox.title = "History";
+      this.detailBox.title = "Event";
       this.list.content = this.events.length
         ? this.events
             .slice(0, 20)
@@ -469,7 +688,14 @@ class DexTui {
       this.detail.content = event
         ? `${event.type}\n${event.summary}\n\n${event.taskId ?? ""}`
         : this.status;
-    } else if (!rows.length) {
+      this.footer.content = `  ${this.status}\n  j/k  / palette  q quit`;
+      return;
+    }
+
+    const rows = this.rows();
+    this.listBox.title = label(this.screen);
+    if (!rows.length) {
+      this.detailBox.title = "Inspector";
       this.list.content = emptyCopy(this.screen);
       this.detail.content = this.status;
     } else {
@@ -481,13 +707,31 @@ class DexTui {
         })
         .join("\n");
       const snapshot = rows[this.selected]!;
-      this.detail.content = detailCopy(
-        snapshot,
-        this.overlay === "inspect" ? "inspect" : this.screen,
-      );
+      this.detailBox.title = inspectorTitle(this.screen, this.overlay);
+      this.detail.content = inspectorCopy(snapshot, this.screen, this.overlay);
     }
-    this.footer.content = `  ${this.status}\n  j/k  / palette  i inspect  s start  e enrich  f fix  r review  y approve  m merge  q quit`;
+    this.footer.content = `  ${this.status}\n  j/k  ↵ detail  d diff  n/p findings  / palette  s start  f fix  q quit`;
   }
+}
+
+function inspectorTitle(screen: Screen, overlay: "none" | "palette" | "inspect" | "diff") {
+  if (overlay === "inspect" && screen === "prs") return "PR detail";
+  if (overlay === "inspect" && screen === "agents") return "Agent";
+  if (overlay === "inspect") return "Work detail";
+  return "Inspector";
+}
+
+function inspectorCopy(
+  snapshot: TaskSnapshot,
+  screen: Screen,
+  overlay: "none" | "palette" | "inspect" | "diff",
+) {
+  if (overlay === "inspect" && screen === "prs") return prDetail(snapshot);
+  if (overlay === "inspect" && screen === "agents") return agentDetail(snapshot);
+  if (overlay === "inspect") return workDetail(snapshot);
+  if (screen === "prs") return prDetail(snapshot);
+  if (screen === "agents") return agentDetail(snapshot);
+  return compactDetail(snapshot);
 }
 
 function label(screen: Screen) {
@@ -510,47 +754,4 @@ function emptyCopy(screen: Screen) {
     default:
       return "Nothing here yet.\nDex is ready when you are.";
   }
-}
-
-function detailCopy(snapshot: TaskSnapshot, screen: Screen | "inspect") {
-  const item = snapshot.evidence.workItem;
-  const pr = snapshot.evidence.pr;
-  const lines = [
-    item.id,
-    item.title,
-    "",
-    `State            ${stateLabel(snapshot.state)}`,
-    `Jira             ${item.status}`,
-    `Readiness        ${snapshot.evidence.readiness?.score ?? "n/a"}%`,
-    `Branch           ${snapshot.evidence.worktree?.branch ?? "none"}`,
-    `PR               ${pr ? `#${pr.number}` : "none"}`,
-    `CI               ${pr ? `${pr.checks.filter((check) => check.status === "passed").length}/${pr.checks.length}` : "n/a"}`,
-    `Reviews          ${pr ? `${pr.conversations.filter((item) => !item.resolved).length} unresolved` : "n/a"}`,
-    `Human review     ${snapshot.evidence.humanApproved ? "approved" : snapshot.evidence.humanReviewRequired ? "pending" : "n/a"}`,
-    "",
-    "Suggested",
-    snapshot.recommendation.reason,
-  ];
-  const layers = snapshot.evidence.changeStack?.cohorts.flatMap((cohort) => cohort.layers) ?? [];
-  if (layers.length) {
-    lines.push("", "Change stack");
-    for (const [index, layer] of layers.entries()) {
-      lines.push(`${index + 1}. ${layer.name}`);
-      for (const file of layer.files.slice(0, 4)) lines.push(`   ${file}`);
-    }
-  }
-  if (snapshot.evidence.acceptance?.length) {
-    lines.push("", "Acceptance");
-    for (const check of snapshot.evidence.acceptance) {
-      const mark = check.state === "pass" ? "✓" : check.state === "warn" ? "⚠" : "✗";
-      lines.push(`${mark} ${check.criterion}`);
-    }
-  }
-  if (screen === "tests" || screen === "inspect") {
-    lines.push("", "Recent tests");
-    for (const run of snapshot.evidence.tests.slice(0, 6)) {
-      lines.push(`${run.status === "passed" ? "✓" : "✗"} ${run.name}`);
-    }
-  }
-  return lines.join("\n");
 }
