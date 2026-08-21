@@ -2,56 +2,95 @@
 
 Local-first AI engineering orchestration for the terminal.
 
-Dex is not a coding agent. Dex coordinates the work around coding agents: Jira, git worktrees, native harnesses, tests, pull requests, CI, review, and human approval.
+Dex is not a coding agent. Agents write the code. Dex runs the rest of the loop: Jira, git worktrees, native harnesses, tests, pull requests, CI, review, and the human gate before merge.
 
 ```text
 Jira task → readiness → worktree → agent → tests → PR → review → fix → human → merge
 ```
 
+The TUI is the product. The CLI is the same workflow without a TTY.
+
+## Why Dex exists
+
+Coding agents are good at changing files. They are worse at knowing *which* ticket to take, whether the ticket is even agent-ready, where the worktree lives, whether CI is red, and whether a human has actually approved the PR.
+
+Dex coordinates. It:
+
+- pulls a Jira-shaped queue (live Jira, or a built-in demo)
+- scores tickets for agent-readiness and can enrich thin ones
+- creates an isolated worktree and branch per task
+- launches Claude, Codex, Pi, Cursor Agent, or a stub runtime
+- records tests as evidence
+- discovers the PR, CI, and review comments
+- recommends the next action from that evidence
+- refuses to merge until the configured gates, including human approval, are green
+
+State is **derived**, not a field you set. If CI is red, the task is fixing. If gates are green and you have not approved, it is human review.
+
+## Guides
+
+| Guide | Start here if you want to… |
+| --- | --- |
+| [Getting started](docs/guides/getting-started.md) | Install Dex and walk the demo workflow |
+| [How it works](docs/guides/how-it-works.md) | Understand state, evidence, and who mutates what |
+| [TUI](docs/guides/tui.md) | Drive Dex from the cockpit |
+| [Agents](docs/guides/agents.md) | Choose stub, terminal, or ACP |
+| [Configuration](docs/guides/configuration.md) | Project YAML, permissions, credentials |
+| [CLI](docs/guides/cli.md) | Command reference |
+
+Implementation phase notes: [`docs/phases/README.md`](docs/phases/README.md).
+
 ## Requirements
 
 - [Bun](https://bun.sh) 1.1+
 - `git`
-- `gh` (for real GitHub)
-- `tmux` (for native Claude sessions)
-- A Jira API token (for real Jira)
 
-Claude Code (`claude`) is optional until you start real implementation runs. The built-in **stub** runtime proves the workflow without a harness.
+For a live project you also want:
 
-## Quick start (demo)
+- `gh` authenticated (`gh auth login`)
+- a Jira API token (`dex auth jira`)
+- `tmux` so native Claude/Codex sessions survive the TUI
+- the harness binary on `PATH` (`claude`, `codex`, `pi`, or `cursor-agent`)
 
-The demo provider ships the spec's MCP Profile Hub fixtures so you can walk the vertical slice without Jira or GitHub credentials.
+The **stub** runtime proves the whole loop without any of those.
+
+## Five-minute demo
+
+The demo provider ships MCP Profile Hub fixtures so you can run Dex without Jira or GitHub credentials.
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/timbenniks/timbenniks-dex.git
 cd timbenniks-dex
 bun install
-bun link        # optional: puts `dex` on your PATH
+bun link                 # optional: puts `dex` on PATH
 
-# in any git repository (or this one)
-dex init --demo
-dex              # TUI, or a text dashboard if there is no TTY
+dex init --demo --yes --name "MCP Profile Hub"
+dex doctor
 dex tasks
-dex start MCP-482 --runtime stub
+dex start MCP-482 --runtime stub --yes
 dex test MCP-482
 dex status MCP-482
-dex prs
-dex fix MCP-469 --runtime stub
 dex next
-dex doctor
+dex
 ```
+
+`MCP-482` is a ready ticket (profile discovery). `MCP-469` is already in review with a failing E2E and open comments — `dex fix MCP-469 --runtime stub --yes` walks that path.
+
+If there is a TTY, `dex` opens the OpenTUI cockpit. If not (or `DEX_NO_TUI=1`), you get a text dashboard.
 
 ## Real project
 
 ```bash
-dex init
+cd /path/to/your/repo
+dex init                 # interactive, or pass --name / --jira-site / --github
 dex auth jira --site https://your-site.atlassian.net --email you@example.com --token "$JIRA_TOKEN"
+dex doctor
 dex tasks
-dex start MCP-482 --terminal    # launches Claude in tmux
-dex attach MCP-482
+dex start                # picks a ready task, or pass MCP-123
+dex attach MCP-123
 ```
 
-Project config lives in `.dex/`:
+Project config lives next to the repo:
 
 ```text
 .dex/
@@ -64,7 +103,7 @@ Project config lives in `.dex/`:
     ticket.md
 ```
 
-Global state:
+Global state (override with `DEX_HOME`):
 
 ```text
 ~/.config/dex/config.yaml
@@ -72,47 +111,53 @@ Global state:
 ~/.dex/worktrees/<project>/<task>/
 ```
 
-Override the home directory with `DEX_HOME` (used by tests and CI).
+Tokens are never stored in project YAML. See [configuration](docs/guides/configuration.md).
+
+## TUI at a glance
+
+| Key | Action |
+| --- | --- |
+| `Tab` | Next screen (home, work, PRs, agents, tests, history, projects, settings) |
+| `j` / `k` | Move |
+| `Enter` / `i` | Inspect detail |
+| `d` | Diff (syntax-highlighted when the grammar is bundled) |
+| `n` / `p` | Jump findings |
+| `s` start · `e` enrich · `f` fix · `r` review · `t` test · `y` approve · `m` merge | |
+| `a` attach · `x` stop · `o` open | Agent / worktree / PR |
+| `/` | Command palette (`send` for ACP follow-ups) |
+| `?` | Cheat sheet |
+| `q` | Quit |
+
+ACP tool prompts appear as an overlay (`y` allow, `n` deny). Full map: [TUI guide](docs/guides/tui.md).
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `dex` | TUI cockpit (text dashboard if no TTY). Enter detail · `d` diff · `a` attach · `x` stop · `o` open PR/ticket/worktree · `/` palette (`send` for ACP follow-ups) · `n`/`p` findings |
-| `dex init` | Write project config |
+| `dex` | TUI cockpit, or a text dashboard without a TTY |
+| `dex init` | Write `.dex/` project config |
 | `dex doctor` | Tooling and integration checks |
 | `dex tasks` | Jira / demo work queue |
-| `dex prepare [task]` | Agent-readiness scoring |
+| `dex prepare [task]` | Agent-readiness score |
 | `dex prepare [task] --enrich --apply` | Ticket agent proposes; Dex updates Jira/demo |
 | `dex start [task]` | Worktree + branch + agent |
 | `dex status [task]` | Derived lifecycle state |
 | `dex next` | Highest-value next action |
 | `dex test [task]` | Configured local validation |
 | `dex prs` / `dex pr [n]` | GitHub PR state |
-| `dex diff [target]` | PR diff with line numbers |
+| `dex diff [target]` | Numbered unified diff |
 | `dex review [target]` | Review agent + acceptance checks |
 | `dex fix [target]` | Fix CI / comments / tests |
-| `dex approve [task]` | Record human approval |
+| `dex approve [task]` | Record human approval (bound to the PR head SHA) |
 | `dex merge [task]` | Merge a ready PR and close Jira |
-| `dex sessions` / `attach` / `send` / `permit` / `stop` | Native and ACP agent sessions |
+| `dex sessions` / `attach` / `send` / `permit` / `stop` | Agent sessions |
 | `dex sync` | Refresh Jira + GitHub |
 | `dex history` | Timeline |
 | `dex auth jira` | Store a Jira token (Keychain on macOS) |
 
-Menus first: omitting a target opens a selector or infers context from the current worktree / branch.
+Omit a target and Dex infers from the current worktree / branch, or opens a selector.
 
-## What you still need for production use
-
-Demo mode is complete. A live project needs:
-
-1. **Jira** site, account email, and API token (`dex auth jira`)
-2. **GitHub** via `gh auth login`
-3. **Claude Code** (or another harness) on `PATH` for `--terminal`
-4. **tmux** so native sessions survive the TUI
-5. Optional **Codex** / **Pi** / **cursor-agent** on PATH (`agents.*.agent` in project.yaml)
-6. A real repo with `.dex/project.yaml` pointing at that Jira JQL and GitHub repo
-
-Tokens are never stored in project YAML.
+`--yes` (or `DEX_YES=1`) confirms `ask`-level workflow permissions and auto-allows ACP tool requests. GitHub Actions sets `CI=true`, which Dex treats the same way.
 
 ## Development
 
@@ -122,4 +167,4 @@ bun run typecheck
 bun run lint
 ```
 
-Architecture notes and phase status: [`docs/phases/README.md`](docs/phases/README.md).
+Use `DEX_HOME` to isolate Dex's database from your real `~/.config/dex`.
