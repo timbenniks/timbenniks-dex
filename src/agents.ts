@@ -115,7 +115,7 @@ export class StubAgentRuntime implements AgentRuntime {
         id: input.workItemId,
         provider: "stub",
         title: markdownSection(input.prompt, "Title") ?? input.workItemId,
-        description: markdownSection(input.prompt, "Objective"),
+        description: markdownSection(input.prompt, "Objective", "Project"),
         status: "To Do",
         statusGroup: "ready",
         labels: [],
@@ -269,7 +269,7 @@ function quote(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function markdownSection(text: string, heading: string) {
+function markdownSection(text: string, heading: string, until?: string) {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex(
     (line) =>
@@ -280,7 +280,17 @@ function markdownSection(text: string, heading: string) {
   );
   if (start < 0) return undefined;
   const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^#+\s+\S/.test(line.trim()));
+  const end = rest.findIndex((line) => {
+    const trimmed = line.trim();
+    if (!/^#+\s+\S/.test(trimmed)) return false;
+    if (!until) return true;
+    return (
+      trimmed
+        .replace(/^#+\s*/, "")
+        .trim()
+        .toLowerCase() === until.toLowerCase()
+    );
+  });
   const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
   return body || undefined;
 }

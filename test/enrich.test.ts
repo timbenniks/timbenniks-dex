@@ -112,6 +112,33 @@ test("enrichment fills missing acceptance criteria", () => {
   ).toBeGreaterThan(0);
 });
 
+test("stub enrich keeps hashed acceptance criteria instead of inventing defaults", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
+    const description = `Redact secrets from MCP audit logs.
+
+## Acceptance criteria
+- Secrets are redacted from MCP audit logs before persistence
+- Existing log volume remains unchanged
+`;
+    await (await dex.work(project)).update("MCP-503", { description });
+    const result = await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
+    expect(result.proposal.acceptanceCriteria).toEqual([
+      "Secrets are redacted from MCP audit logs before persistence",
+      "Existing log volume remains unchanged",
+    ]);
+    const itemAfter = await (await dex.work(project)).getWorkItem("MCP-503");
+    expect(itemAfter.description).toContain(
+      "Secrets are redacted from MCP audit logs before persistence",
+    );
+    expect(itemAfter.description).not.toContain("Invalid input returns a structured error");
+  } finally {
+    dex.close();
+  }
+});
+
 test("prepare --enrich apply raises readiness and Dex mutates the work item", async () => {
   const { root, home } = await createFixtureRepo();
   const dex = await Dex.open({ cwd: root, home, yes: true });
