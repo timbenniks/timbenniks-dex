@@ -43,7 +43,7 @@ export async function runCommand(
             child.kill("SIGKILL");
             if (settled) return;
             settled = true;
-            resolve({
+            const result: CommandResult = {
               command,
               args,
               cwd,
@@ -51,7 +51,16 @@ export async function runCommand(
               stderr: stderr || "timed out",
               exitCode: 124,
               durationMs: Date.now() - started,
-            });
+            };
+            if (options.reject !== false) {
+              const error = new Error(
+                `${command} ${args.join(" ")} failed (${result.exitCode}): ${result.stderr || result.stdout}`,
+              );
+              Object.assign(error, { result });
+              reject(error);
+              return;
+            }
+            resolve(result);
           }, options.timeoutMs)
         : undefined;
 

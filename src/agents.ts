@@ -348,8 +348,5 @@ async function stampPrHead(git: GitCli, host: GitHostProvider, workItemId: strin
   const pr = prs.find(
     (item) => item.linkedWorkItemIds.includes(workItemId) || item.headRef === branch,
   );
-  if (pr) {
-    pr.headSha = sha;
-    pr.files = [`dex-${workItemId.toLowerCase()}.md`];
-  }
+  if (pr) pr.headSha = sha;
 }

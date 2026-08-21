@@ -525,9 +525,7 @@ const merge = defineCommand({
   },
   async run({ args }) {
     await withDex({ yes: args.yes }, async (dex) => {
-      const taskId = args.task ?? (await dex.next()).recommendation.taskId;
-      if (!taskId) throw new DexError("Pass a task id.", { hint: "dex merge MCP-469" });
-      const snapshot = await dex.merge(taskId, { yes: args.yes });
+      const snapshot = await dex.merge(args.task, { yes: args.yes });
       if (args.json) jsonOut(snapshot);
       else {
         console.log(`Merged ${snapshot.evidence.workItem.id}.`);
