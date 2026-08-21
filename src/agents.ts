@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { AcpClient } from "./acp";
 import { markdownSection } from "./brief";
 import type { LoadedProject } from "./config";
 import { type DexDb, id, now } from "./db";
@@ -285,9 +286,9 @@ export class AcpAgentRuntime implements AgentRuntime {
       jsonrpc: "2.0",
       method: "initialize",
       params: {
-        protocolVersion: "0.1",
+        protocolVersion: 1,
         clientInfo: { name: "dex", version: "0.1.0" },
-        capabilities: { sessions: { new: true } },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       },
     };
     await writeFile(
@@ -313,15 +314,70 @@ export class AcpAgentRuntime implements AgentRuntime {
       return session;
     }
 
-    const nested = new TerminalAgentRuntime(this.db);
-    const session = await nested.start({
-      ...input,
-      command: agentCommand(input.agent, input.command),
-    });
-    session.runtime = "acp";
-    session.metadata = { ...session.metadata, transport: "acp" };
-    this.db.updateAgentRun(session);
-    return session;
+    const command = input.command || agentCommand(input.agent);
+    const parts = command.split(/\s+/).filter(Boolean);
+    const bin = parts[0]!;
+    const resolved = await which(bin);
+    if (!resolved) {
+      throw new DexError(`ACP agent "${command}" is not installed.`, {
+        code: "AGENT_MISSING",
+        hint: `Install ${bin} or set DEX_ACP_STUB=1 for the file-only handshake.`,
+      });
+    }
+
+    const client = AcpClient.spawn(resolved, parts.slice(1), input.worktreePath);
+    const session: AgentSession = {
+      id: id(),
+      projectId: input.projectId,
+      workItemId: input.workItemId,
+      runtime: "acp",
+      agent: input.agent,
+      role: input.role,
+      status: "running",
+      pid: client.pid,
+      startedAt: now(),
+      metadata: { transport: "acp", command },
+    };
+    this.db.insertAgentRun(session);
+    try {
+      const initialize = await client.initialize();
+      const created = await client.newSession(input.worktreePath);
+      const prompted = await client.prompt(input.prompt.slice(0, 8000));
+      await writeFile(
+        join(input.worktreePath, ".dex", "acp.json"),
+        `${JSON.stringify(
+          {
+            handshake,
+            initialize,
+            sessionId: created.sessionId,
+            stopReason: prompted.stopReason,
+            updates: client.updates,
+            permissions: client.permissions,
+          },
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      );
+      session.status = "completed";
+      session.completedAt = now();
+      session.metadata = {
+        ...session.metadata,
+        acpSessionId: created.sessionId,
+        stopReason: prompted.stopReason,
+        updates: client.updates.length,
+      };
+      this.db.updateAgentRun(session);
+      return session;
+    } catch (error) {
+      session.status = "failed";
+      session.completedAt = now();
+      session.metadata = { ...session.metadata, error: String(error) };
+      this.db.updateAgentRun(session);
+      throw error;
+    } finally {
+      await client.close();
+    }
   }
 
   async send(sessionId: string, message: string) {

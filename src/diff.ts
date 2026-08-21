@@ -19,12 +19,7 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
       lines.push({ kind: "hunk", text });
       continue;
     }
-    if (
-      text.startsWith("diff ") ||
-      text.startsWith("index ") ||
-      text.startsWith("---") ||
-      text.startsWith("+++")
-    ) {
+    if (isGitDiffMeta(text)) {
       lines.push({ kind: "meta", text });
       continue;
     }
@@ -47,6 +42,17 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
     newNo += 1;
   }
   return lines;
+}
+
+function isGitDiffMeta(text: string) {
+  return (
+    text.startsWith("diff ") ||
+    text.startsWith("index ") ||
+    text.startsWith("--- a/") ||
+    text.startsWith("+++ b/") ||
+    text.startsWith("--- /dev/null") ||
+    text.startsWith("+++ /dev/null")
+  );
 }
 
 export type DiffFile = { path: string; raw: string };

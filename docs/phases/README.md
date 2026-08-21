@@ -23,6 +23,7 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 12 | Change stack | done (heuristic PR architecture walk) |
 | 13 | PR diff view | done (`dex diff`, numbered unified diff) |
 | 14 | TUI detail + OpenTUI diff | done (work/PR detail screens, DiffRenderable, finding jump) |
+| 15 | ACP JSON-RPC | done (initialize / session/new / session/prompt over stdio) |
 
 ## Definition of done for this milestone
 
@@ -38,7 +39,7 @@ A developer can run `dex init --demo` and then:
 8. run fix
 9. see **human review** once automated gates are green
 
-ACP, change-stack review, ticket enrichment mutations, extra agent adapters, and dedicated work/PR detail plus an OpenTUI diff view shipped in v1 (`dex merge`, `--runtime acp`, `dex diff`, Enter/d in the TUI).
+ACP JSON-RPC (`initialize`, `session/new`, `session/prompt`), change-stack review, ticket enrichment mutations, extra agent adapters, and dedicated work/PR detail plus an OpenTUI diff view shipped in v1.
 
 ## Checklist (run at the end of each phase)
 
