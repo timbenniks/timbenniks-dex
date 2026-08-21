@@ -4,8 +4,10 @@ import { Dex, formatSessions } from "./dex";
 import { doctor } from "./doctor";
 import { DexError } from "./errors";
 import {
+  printAcceptance,
   printDashboard,
   printDoctor,
+  printEnrichment,
   printError,
   printHistory,
   printHome,
@@ -179,12 +181,42 @@ const prepare = defineCommand({
   meta: { name: "prepare", description: "Assess whether a ticket is agent-ready" },
   args: {
     task: { type: "positional", description: "Task id", required: false },
+    enrich: {
+      type: "boolean",
+      description: "Run the ticket agent and propose a Jira update",
+      default: false,
+    },
+    apply: {
+      type: "boolean",
+      description: "Apply the enrichment proposal (Dex mutates Jira/demo, not the agent)",
+      default: false,
+    },
+    yes: yesArg,
+    runtime: runtimeArg,
     json: jsonArg,
   },
   async run({ args }) {
-    await withDex({}, async (dex) => {
+    await withDex({ yes: args.yes }, async (dex) => {
       const taskId = args.task ?? (await dex.next()).recommendation.taskId;
       if (!taskId) throw new DexError("Pass a task id.", { hint: "dex prepare MCP-482" });
+      if (args.enrich) {
+        const result = await dex.enrich(taskId, {
+          apply: args.apply,
+          yes: args.yes,
+          runtime: parseRuntime(args.runtime),
+        });
+        if (args.json) jsonOut(result.proposal);
+        else {
+          printEnrichment(
+            result.proposal,
+            result.before?.score,
+            result.after?.score,
+            result.applied,
+          );
+          if (!result.applied) console.log("\nA Apply with --apply   otherwise Dex only proposed.");
+        }
+        return;
+      }
       const assessment = await dex.prepare(taskId);
       if (args.json) jsonOut(assessment);
       else printReadiness(taskId, assessment);
@@ -313,6 +345,10 @@ const review = defineCommand({
       if (args.json) jsonOut(result);
       else {
         console.log(`Review ${result.session.status} for ${result.snapshot.evidence.workItem.id}`);
+        if (result.snapshot.evidence.acceptance?.length) {
+          printAcceptance(result.snapshot.evidence.acceptance);
+          console.log();
+        }
         for (const finding of result.snapshot.evidence.findings) {
           console.log(`- [${finding.severity}] ${finding.title}`);
         }
@@ -460,6 +496,26 @@ const configCmd = defineCommand({
   },
 });
 
+const approve = defineCommand({
+  meta: { name: "approve", description: "Record human approval for a task" },
+  args: {
+    task: { type: "positional", description: "Task id", required: true },
+    json: jsonArg,
+  },
+  async run({ args }) {
+    await withDex({}, async (dex) => {
+      const snapshot = await dex.approve(args.task);
+      if (args.json) jsonOut(snapshot);
+      else {
+        console.log(`Human approval acquired.`);
+        console.log(`The ancient ritual is complete.`);
+        console.log();
+        printStatus(snapshot);
+      }
+    });
+  },
+});
+
 const history = defineCommand({
   meta: { name: "history", description: "Show the activity timeline" },
   args: {
@@ -506,6 +562,7 @@ const main = defineCommand({
     auth,
     config: configCmd,
     history,
+    approve,
   },
   async run({ args }) {
     await withDex({}, async (dex) => {

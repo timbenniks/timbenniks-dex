@@ -19,6 +19,7 @@ import {
 import { type CredentialStore, createCredentialStore, resolveJiraToken } from "./credentials";
 import { type DexDb, id, now, openDb } from "./db";
 import { DemoGithubProvider, DemoWorkProvider } from "./demo";
+import { proposalToPatch, proposeEnrichment, verifyAcceptance } from "./enrich";
 import { DexError } from "./errors";
 import { findGitRoot, GitCli } from "./git";
 import { extractWorkItemIds, GithubProvider } from "./github";
@@ -328,17 +329,34 @@ export class Dex {
       // cached
     }
 
+    const githubApproved =
+      pr?.reviewDecision === "APPROVED" ||
+      pr?.reviews.some((review) => review.state === "APPROVED") === true;
+    const localApproved = Boolean(
+      this.db.getState<{ approved?: boolean }>(approvalKey(loaded.config.project.id, item.id))
+        ?.approved,
+    );
+    const evidenceTests = this.db.listTestRuns(loaded.config.project.id, item.id);
+    const latestTests = Object.values(
+      Object.fromEntries(evidenceTests.map((run) => [run.name, run])),
+    );
+    const testsPassed =
+      latestTests.length > 0 && latestTests.every((run) => run.status === "passed");
     const evidence = {
       workItem: item,
       readiness: assessReadiness(item),
       worktree: this.db.activeWorktree(loaded.config.project.id, item.id),
       agent: this.db.latestAgentRun(loaded.config.project.id, item.id),
-      tests: this.db.listTestRuns(loaded.config.project.id, item.id),
+      tests: evidenceTests,
       pr,
       findings: this.db.listFindings(loaded.config.project.id, item.id),
-      humanApproved:
-        pr?.reviewDecision === "APPROVED" ||
-        pr?.reviews.some((review) => review.state === "APPROVED") === true,
+      acceptance: verifyAcceptance({
+        item,
+        implementationText: pr?.body,
+        testsPassed,
+        prBody: pr?.body,
+      }),
+      humanApproved: Boolean(githubApproved || localApproved),
       humanReviewRequired: loaded.workflow.workflow.human_review_required,
     };
     const state = deriveState(evidence);
@@ -509,6 +527,18 @@ export class Dex {
       type: "pr.reviewed",
       summary: `Review started for ${item.id}`,
     });
+    const reviewed = await this.task(item.id, project);
+    for (const check of reviewed.evidence.acceptance ?? []) {
+      this.db.insertFinding(project.config.project.id, item.id, reviewed.evidence.pr?.number, {
+        id: id(),
+        severity: check.state === "fail" ? "medium" : check.state === "warn" ? "low" : "info",
+        title: `Acceptance: ${check.criterion}`,
+        explanation: check.reason,
+        source: "dex-agent",
+        status: check.state === "fail" ? "open" : "resolved",
+        createdAt: now(),
+      });
+    }
     return { project, snapshot: await this.task(item.id, project), session };
   }
 
@@ -639,6 +669,94 @@ export class Dex {
     return snapshot.evidence.readiness!;
   }
 
+  async enrich(
+    taskId: string,
+    options: { apply?: boolean; yes?: boolean; runtime?: RuntimeKind } = {},
+  ) {
+    const project = await this.resolveProject();
+    const snapshot = await this.task(taskId, project);
+    const item = snapshot.evidence.workItem;
+    const proposal = proposeEnrichment(item);
+    const cwd = snapshot.evidence.worktree?.path ?? project.root;
+    const prompt = await buildBrief({
+      project,
+      item,
+      worktree: snapshot.evidence.worktree ?? {
+        id: "project-root",
+        projectId: project.config.project.id,
+        workItemId: item.id,
+        path: project.root,
+        branch: project.config.git.base_branch,
+        baseBranch: project.config.git.base_branch,
+        status: "active",
+        createdAt: now(),
+      },
+      role: "ticket",
+      extra: "Return a structured enrichment proposal. Do not mutate Jira.",
+    });
+    const runtime = resolveRuntime(project, "ticket", options.runtime);
+    const agents = new AgentRuntimeRegistry(this.db, await this.gitHost(project));
+    const session = await agents.runtime(runtime).start({
+      projectId: project.config.project.id,
+      workItemId: item.id,
+      role: "ticket",
+      agent: project.config.agents.ticket.agent,
+      runtime,
+      worktreePath: cwd,
+      branch: snapshot.evidence.worktree?.branch ?? "main",
+      prompt,
+      command: project.config.agents.ticket.command,
+    });
+    await this.emit({
+      projectId: project.config.project.id,
+      taskId: item.id,
+      sessionId: session.id,
+      type: "task.enriched",
+      summary: `${item.id} enrichment proposed`,
+      metadata: { apply: Boolean(options.apply) },
+    });
+
+    if (options.apply) {
+      await this.permit(project, "jira_edit", options.yes);
+      await (await this.work(project)).update(item.id, proposalToPatch(proposal));
+      const updated = await (await this.work(project)).getWorkItem(item.id);
+      this.db.upsertWorkItem(project.config.project.id, updated);
+      await this.emit({
+        projectId: project.config.project.id,
+        taskId: item.id,
+        type: "task.enriched",
+        summary: `Dex updated ${item.id} from the enrichment proposal`,
+      });
+    }
+
+    const after = await this.task(item.id, project);
+    return {
+      project,
+      snapshot: after,
+      proposal,
+      session,
+      applied: Boolean(options.apply),
+      before: snapshot.evidence.readiness,
+      after: after.evidence.readiness,
+    };
+  }
+
+  async approve(taskId: string) {
+    const project = await this.resolveProject();
+    const snapshot = await this.task(taskId, project);
+    this.db.setState(approvalKey(project.config.project.id, snapshot.evidence.workItem.id), {
+      approved: true,
+      at: now(),
+    });
+    await this.emit({
+      projectId: project.config.project.id,
+      taskId: snapshot.evidence.workItem.id,
+      type: "task.transitioned",
+      summary: `Human approval recorded for ${snapshot.evidence.workItem.id}`,
+    });
+    return await this.task(taskId, project);
+  }
+
   async emit(event: Omit<DexEvent, "id" | "timestamp"> & { timestamp?: string }) {
     this.db.insertEvent({
       id: id(),
@@ -758,6 +876,10 @@ function envYes() {
 
 function guessName(root: string) {
   return root.split("/").filter(Boolean).pop() ?? "project";
+}
+
+function approvalKey(projectId: string, taskId: string) {
+  return `approval:${projectId}:${taskId}`;
 }
 
 function slugId(name: string) {

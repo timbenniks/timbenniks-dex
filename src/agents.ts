@@ -106,6 +106,15 @@ export class StubAgentRuntime implements AgentRuntime {
       });
     }
 
+    if (input.role === "ticket") {
+      await writeFile(
+        join(input.worktreePath, ".dex", "ticket-proposal.md"),
+        `${input.prompt}\n\n# Proposal\nStub ticket agent returned a structured enrichment proposal for Dex to apply.\n`,
+        "utf8",
+      );
+      session.metadata = { ...session.metadata, proposal: true };
+    }
+
     session.status = "completed";
     session.completedAt = now();
     this.db.updateAgentRun(session);
