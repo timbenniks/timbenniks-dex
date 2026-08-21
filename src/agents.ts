@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { markdownSection } from "./brief";
 import type { LoadedProject } from "./config";
 import { type DexDb, id, now } from "./db";
 import type { DemoGithubProvider } from "./demo";
@@ -26,9 +27,10 @@ export class AgentRuntimeRegistry {
   runtime(kind: RuntimeKind): AgentRuntime {
     if (kind === "stub") return new StubAgentRuntime(this.db, this.gitHost);
     if (kind === "terminal") return new TerminalAgentRuntime(this.db);
-    throw new DexError(`Runtime "${kind}" is not implemented in v0.`, {
+    if (kind === "acp") return new AcpAgentRuntime(this.db);
+    throw new DexError(`Runtime "${kind}" is not implemented.`, {
       code: "RUNTIME_UNSUPPORTED",
-      hint: "v0 supports terminal (Claude CLI / tmux) and stub. ACP lands in v1.",
+      hint: "v1 supports terminal, ACP, and stub.",
     });
   }
 }
@@ -155,7 +157,7 @@ export class TerminalAgentRuntime implements AgentRuntime {
   constructor(private readonly db: DexDb) {}
 
   async start(input: AgentRunInput): Promise<AgentSession> {
-    const command = input.command || input.agent || "claude";
+    const command = input.command || agentCommand(input.agent);
     const resolved = await which(command);
     if (!resolved) {
       throw new DexError(`Agent command "${command}" is not installed.`, {
@@ -265,24 +267,78 @@ export function resolveRuntime(
   return configured?.runtime ?? project.config.agents.implementation.runtime;
 }
 
-function quote(value: string) {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
+export function agentCommand(agent?: string, command?: string) {
+  if (command) return command;
+  if (!agent || agent === "claude") return "claude";
+  if (agent === "codex") return "codex";
+  if (agent === "pi") return "pi";
+  if (agent === "cursor" || agent === "cursor-agent") return "cursor-agent";
+  return agent;
 }
 
-function markdownSection(text: string, heading: string) {
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex(
-    (line) =>
-      line
-        .replace(/^#+\s*/, "")
-        .trim()
-        .toLowerCase() === heading.toLowerCase(),
-  );
-  if (start < 0) return undefined;
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^#+\s+\S/.test(line.trim()));
-  const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
-  return body || undefined;
+export class AcpAgentRuntime implements AgentRuntime {
+  constructor(private readonly db: DexDb) {}
+
+  async start(input: AgentRunInput): Promise<AgentSession> {
+    await mkdir(join(input.worktreePath, ".dex"), { recursive: true });
+    const handshake = {
+      jsonrpc: "2.0",
+      method: "initialize",
+      params: {
+        protocolVersion: "0.1",
+        clientInfo: { name: "dex", version: "0.1.0" },
+        capabilities: { sessions: { new: true } },
+      },
+    };
+    await writeFile(
+      join(input.worktreePath, ".dex", "acp.json"),
+      `${JSON.stringify({ handshake, prompt: input.prompt.slice(0, 4000) }, null, 2)}\n`,
+      "utf8",
+    );
+
+    if (process.env.DEX_ACP_STUB === "1" || input.agent === "stub") {
+      const session: AgentSession = {
+        id: id(),
+        projectId: input.projectId,
+        workItemId: input.workItemId,
+        runtime: "acp",
+        agent: input.agent,
+        role: input.role,
+        status: "completed",
+        startedAt: now(),
+        completedAt: now(),
+        metadata: { transport: "acp-stub" },
+      };
+      this.db.insertAgentRun(session);
+      return session;
+    }
+
+    const nested = new TerminalAgentRuntime(this.db);
+    const session = await nested.start({
+      ...input,
+      command: agentCommand(input.agent, input.command),
+    });
+    session.runtime = "acp";
+    session.metadata = { ...session.metadata, transport: "acp" };
+    this.db.updateAgentRun(session);
+    return session;
+  }
+
+  async send(sessionId: string, message: string) {
+    await new TerminalAgentRuntime(this.db).send(sessionId, message);
+  }
+
+  async stop(sessionId: string) {
+    await new TerminalAgentRuntime(this.db).stop(sessionId);
+  }
+
+  async attach(sessionId: string) {
+    await new TerminalAgentRuntime(this.db).attach(sessionId);
+  }
+}
+
+function quote(value: string) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 async function stampPrHead(git: GitCli, host: GitHostProvider, workItemId: string, branch: string) {
@@ -292,5 +348,8 @@ async function stampPrHead(git: GitCli, host: GitHostProvider, workItemId: strin
   const pr = prs.find(
     (item) => item.linkedWorkItemIds.includes(workItemId) || item.headRef === branch,
   );
-  if (pr) pr.headSha = sha;
+  if (pr) {
+    pr.headSha = sha;
+    pr.files = [`dex-${workItemId.toLowerCase()}.md`];
+  }
 }

@@ -22,6 +22,7 @@ const PALETTE = [
   { id: "review", label: "Review against acceptance criteria" },
   { id: "test", label: "Run local validation" },
   { id: "approve", label: "Record human approval" },
+  { id: "merge", label: "Merge a ready PR" },
   { id: "sync", label: "Refresh Jira and GitHub" },
   { id: "quit", label: "Quit Dex" },
 ];
@@ -38,14 +39,63 @@ const THEME = {
   fail: "#f7768e",
 };
 
+const THEMES: Record<string, typeof THEME> = {
+  dark: THEME,
+  auto: THEME,
+  midnight: {
+    bg: "#0b1020",
+    panel: "#12182a",
+    fg: "#d7e3ff",
+    muted: "#7f8db0",
+    accent: "#8cb4ff",
+    border: "#2a3555",
+    warn: "#e0af68",
+    ok: "#9ece6a",
+    fail: "#f7768e",
+  },
+  light: {
+    bg: "#f4f1ea",
+    panel: "#fffdf8",
+    fg: "#1b1b18",
+    muted: "#6f6a60",
+    accent: "#3d5a80",
+    border: "#c9c2b4",
+    warn: "#9a6700",
+    ok: "#3f6f4e",
+    fail: "#a32d2d",
+  },
+  "high-contrast": {
+    bg: "#000000",
+    panel: "#111111",
+    fg: "#ffffff",
+    muted: "#dddddd",
+    accent: "#ffff00",
+    border: "#ffffff",
+    warn: "#ffff00",
+    ok: "#00ff00",
+    fail: "#ff0000",
+  },
+};
+
+function resolveTheme(name?: string) {
+  return THEMES[name ?? "dark"] ?? THEME;
+}
+
 export async function launchTui(dex: Dex) {
+  const theme = resolveTheme(dex.global.appearance?.theme);
   const renderer = await createCliRenderer({
     exitOnCtrlC: true,
     targetFps: 30,
-    backgroundColor: THEME.bg,
+    backgroundColor: theme.bg,
   });
 
-  const app = new DexTui(dex, renderer);
+  try {
+    process.stdout.write(`\x1b]0;Dex\x07`);
+  } catch {
+    // non-TTY
+  }
+
+  const app = new DexTui(dex, renderer, theme);
   await app.refresh();
   app.draw();
 
@@ -82,17 +132,18 @@ class DexTui {
   constructor(
     private readonly dex: Dex,
     private readonly renderer: CliRenderer,
+    theme = THEME,
   ) {
     this.root = new BoxRenderable(renderer, {
       id: "root",
       width: "100%",
       height: "100%",
       flexDirection: "column",
-      backgroundColor: THEME.bg,
+      backgroundColor: theme.bg,
       padding: 1,
     });
-    this.header = new TextRenderable(renderer, { id: "header", fg: THEME.fg });
-    this.nav = new TextRenderable(renderer, { id: "nav", fg: THEME.muted });
+    this.header = new TextRenderable(renderer, { id: "header", fg: theme.fg });
+    this.nav = new TextRenderable(renderer, { id: "nav", fg: theme.muted });
     const body = new BoxRenderable(renderer, {
       id: "body",
       flexGrow: 1,
@@ -104,8 +155,8 @@ class DexTui {
       width: 42,
       border: true,
       borderStyle: "rounded",
-      borderColor: THEME.border,
-      backgroundColor: THEME.panel,
+      borderColor: theme.border,
+      backgroundColor: theme.panel,
       padding: 1,
       title: "Work",
     });
@@ -114,18 +165,18 @@ class DexTui {
       flexGrow: 1,
       border: true,
       borderStyle: "rounded",
-      borderColor: THEME.border,
-      backgroundColor: THEME.panel,
+      borderColor: theme.border,
+      backgroundColor: theme.panel,
       padding: 1,
       title: "Inspector",
     });
-    this.list = new TextRenderable(renderer, { id: "list", fg: THEME.fg });
-    this.detail = new TextRenderable(renderer, { id: "detail", fg: THEME.fg });
+    this.list = new TextRenderable(renderer, { id: "list", fg: theme.fg });
+    this.detail = new TextRenderable(renderer, { id: "detail", fg: theme.fg });
     listBox.add(this.list);
     detailBox.add(this.detail);
     body.add(listBox);
     body.add(detailBox);
-    this.footer = new TextRenderable(renderer, { id: "footer", fg: THEME.muted });
+    this.footer = new TextRenderable(renderer, { id: "footer", fg: theme.muted });
     this.root.add(this.header);
     this.root.add(this.nav);
     this.root.add(body);
@@ -271,6 +322,10 @@ class DexTui {
       void this.action("approve");
       return;
     }
+    if (name === "m") {
+      void this.action("merge");
+      return;
+    }
     if (name === "o") {
       const snapshot = this.rows()[this.selected];
       const url = snapshot?.evidence.pr?.url ?? snapshot?.evidence.workItem.url;
@@ -279,7 +334,7 @@ class DexTui {
     }
   }
 
-  private async action(kind: "start" | "fix" | "review" | "test" | "enrich" | "approve") {
+  private async action(kind: "start" | "fix" | "review" | "test" | "enrich" | "approve" | "merge") {
     const snapshot = this.rows()[this.selected];
     if (!snapshot) return;
     const id = snapshot.evidence.workItem.id;
@@ -292,6 +347,7 @@ class DexTui {
       if (kind === "test") await this.dex.test(id);
       if (kind === "enrich") await this.dex.enrich(id, { apply: true, yes: true });
       if (kind === "approve") await this.dex.approve(id);
+      if (kind === "merge") await this.dex.merge(id, { yes: true });
       await this.refresh();
       this.status = `${kind} ${id} done`;
     } catch (error) {
@@ -326,7 +382,8 @@ class DexTui {
       id === "review" ||
       id === "test" ||
       id === "enrich" ||
-      id === "approve"
+      id === "approve" ||
+      id === "merge"
     ) {
       await this.action(id);
     }
@@ -366,6 +423,29 @@ class DexTui {
       return;
     }
 
+    if (this.screen === "settings") {
+      this.list.content = [
+        `Theme          ${this.dex.global.appearance.theme}`,
+        `Motion         ${this.dex.global.appearance.reduced_motion ? "reduced" : "full"}`,
+        `Default agent  ${this.dex.global.defaults.agent}`,
+        `Default runtime ${this.dex.global.defaults.runtime}`,
+      ].join("\n");
+      this.detail.content =
+        "Settings live in the Dex config file.\nAppearance.theme: auto | dark | light | midnight | high-contrast";
+      this.footer.content = `  ${this.status}\n  j/k  / palette  i inspect  m merge  y approve  q quit`;
+      return;
+    }
+
+    if (this.screen === "projects") {
+      const projects = this.dex.db.listProjects();
+      this.list.content = projects.length
+        ? projects.map((project) => `${project.name}\n    ${project.rootPath}`).join("\n")
+        : "No projects yet.\nRun dex init.";
+      this.detail.content = `${projects.length} registered project${projects.length === 1 ? "" : "s"}`;
+      this.footer.content = `  ${this.status}\n  j/k  / palette  q quit`;
+      return;
+    }
+
     const rows = this.rows();
     if (this.screen === "history") {
       this.list.content = this.events.length
@@ -401,7 +481,7 @@ class DexTui {
         this.overlay === "inspect" ? "inspect" : this.screen,
       );
     }
-    this.footer.content = `  ${this.status}\n  j/k  / palette  i inspect  s start  e enrich  f fix  r review  y approve  q quit`;
+    this.footer.content = `  ${this.status}\n  j/k  / palette  i inspect  s start  e enrich  f fix  r review  y approve  m merge  q quit`;
   }
 }
 
@@ -446,6 +526,13 @@ function detailCopy(snapshot: TaskSnapshot, screen: Screen | "inspect") {
     "Suggested",
     snapshot.recommendation.reason,
   ];
+  const layers = snapshot.evidence.changeStack?.cohorts.flatMap((cohort) => cohort.layers) ?? [];
+  if (layers.length) {
+    lines.push("", "Change stack");
+    for (const [index, layer] of layers.entries()) {
+      lines.push(`${index + 1}. ${layer.name}`);
+    }
+  }
   if (snapshot.evidence.acceptance?.length) {
     lines.push("", "Acceptance");
     for (const check of snapshot.evidence.acceptance) {

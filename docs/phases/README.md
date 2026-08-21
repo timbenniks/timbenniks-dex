@@ -18,7 +18,9 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 7 | Task state machine | done |
 | 8 | TUI cockpit | done (OpenTUI; text dashboard without TTY) |
 | 9 | Fix / review workflows | done (acceptance evidence from PR/impl, SHA-bound approval) |
-| 10 | Polish | in progress (command palette, inspector, enrich/approve) |
+| 10 | Polish | done (palette, inspector, themes, merge) |
+| 11 | v1 runtimes | done (ACP adapter + Codex/Pi command mapping) |
+| 12 | Change stack | done (heuristic PR architecture walk) |
 
 ## Definition of done for this milestone
 
@@ -34,7 +36,7 @@ A developer can run `dex init --demo` and then:
 8. run fix
 9. see **human review** once automated gates are green
 
-ACP, change-stack review, ticket enrichment mutations, and extra agent adapters are v1 — not required for this slice.
+ACP, change-stack review, ticket enrichment mutations, and extra agent adapters shipped in v1 (`dex merge`, `--runtime acp`, PR change stack).
 
 ## Checklist (run at the end of each phase)
 

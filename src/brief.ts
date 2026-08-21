@@ -3,6 +3,43 @@ import { join } from "node:path";
 import type { LoadedProject } from "./config";
 import type { AgentRole, PullRequest, WorkItem, WorktreeRecord } from "./types";
 
+/** Headings Dex owns in `buildBrief`. Ticket-internal headings must not end a section. */
+export const BRIEF_HEADINGS = [
+  "Task",
+  "Title",
+  "Objective",
+  "Project",
+  "Repository",
+  "Branch",
+  "Base branch",
+  "Project instructions",
+  "Required validation",
+  "Delivery requirements",
+] as const;
+
+const BRIEF_HEADING_NAMES = new Set(BRIEF_HEADINGS.map((name) => name.toLowerCase()));
+
+export function markdownHeadingName(line: string): string | undefined {
+  const match = line.trim().match(/^#{1,6}\s+(\S.*)$/);
+  return match?.[1]?.trim();
+}
+
+export function isBriefHeading(line: string): boolean {
+  const name = markdownHeadingName(line);
+  return name !== undefined && BRIEF_HEADING_NAMES.has(name.toLowerCase());
+}
+
+export function markdownSection(text: string, heading: string): string | undefined {
+  const wanted = heading.toLowerCase();
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => markdownHeadingName(line)?.toLowerCase() === wanted);
+  if (start < 0) return undefined;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => isBriefHeading(line));
+  const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  return body || undefined;
+}
+
 export async function buildBrief(input: {
   project: LoadedProject;
   item: WorkItem;
@@ -15,43 +52,43 @@ export async function buildBrief(input: {
     .map(([name, command]) => `- ${name}: ${command}`)
     .join("\n");
 
-  return `# Task
+  return `${heading(1, "Task")}
 
 ${input.item.id}
 
-## Title
+${heading(2, "Title")}
 
 ${input.item.title}
 
-## Objective
+${heading(2, "Objective")}
 
 ${input.item.description?.trim() || "See the linked work item."}
 
-## Project
+${heading(2, "Project")}
 
 ${input.project.config.project.name}
 
-## Repository
+${heading(2, "Repository")}
 
 ${input.worktree.path}
 
-## Branch
+${heading(2, "Branch")}
 
 ${input.worktree.branch}
 
-## Base branch
+${heading(2, "Base branch")}
 
 ${input.worktree.baseBranch}
 
-## Project instructions
+${heading(2, "Project instructions")}
 
 ${instructions}
 
-## Required validation
+${heading(2, "Required validation")}
 
 ${tests || "- (none configured)"}
 
-## Delivery requirements
+${heading(2, "Delivery requirements")}
 
 - create a PR if one does not exist
 - include test evidence
@@ -60,6 +97,10 @@ ${tests || "- (none configured)"}
 
 ${input.extra ?? ""}
 `;
+}
+
+function heading(level: 1 | 2, title: (typeof BRIEF_HEADINGS)[number]) {
+  return `${"#".repeat(level)} ${title}`;
 }
 
 export function buildFixBrief(input: { item: WorkItem; pr?: PullRequest; extra?: string }) {

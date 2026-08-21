@@ -67,9 +67,17 @@ export async function doctor(dex: Dex, cwd = dex.cwd) {
   checks.push({
     id: "acp",
     label: "ACP adapter",
-    ok: false,
-    warning: true,
-    detail: "v1",
+    ok: true,
+    detail: "Dex ACP runtime available (--runtime acp)",
+  });
+
+  const codex = await which("codex");
+  checks.push({
+    id: "codex",
+    label: "Codex",
+    ok: Boolean(codex),
+    warning: !codex,
+    detail: codex ?? "optional; set agents.*.agent: codex",
   });
 
   const tmux = await which("tmux");

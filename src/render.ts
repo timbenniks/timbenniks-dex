@@ -181,7 +181,7 @@ export function printReadiness(id: string, assessment: ReadinessAssessment) {
   }
 }
 
-export function printPr(pr: PullRequest) {
+export function printPr(pr: PullRequest, stack?: import("./types").ChangeStack) {
   console.log(ansi.bold(`PR #${pr.number}  ${pr.title}`));
   console.log(ansi.dim(`${pr.url}`));
   console.log(
@@ -197,6 +197,15 @@ export function printPr(pr: PullRequest) {
     console.log(
       `  ${symbol("warn")} ${conversation.file ?? "comment"}:${conversation.line ?? "?"}  ${conversation.body.split("\n")[0]}`,
     );
+  }
+  const layers = stack?.cohorts.flatMap((cohort) => cohort.layers) ?? [];
+  if (layers.length) {
+    console.log();
+    console.log(ansi.dim("CHANGE STACK"));
+    for (const [index, layer] of layers.entries()) {
+      console.log(`${index + 1}. ${layer.name}  ${ansi.dim(layer.summary)}`);
+      for (const file of layer.files.slice(0, 8)) console.log(`   ${file}`);
+    }
   }
 }
 

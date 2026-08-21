@@ -39,10 +39,15 @@ export async function createFixtureRepo() {
     ),
   );
   await writeFile(join(root, "README.md"), "# fixture\n");
-  await runCommand("git", ["init", "-b", "main"], { cwd: root });
-  await runCommand("git", ["config", "user.email", "dex@test"], { cwd: root });
-  await runCommand("git", ["config", "user.name", "Dex Test"], { cwd: root });
-  await runCommand("git", ["add", "-A"], { cwd: root });
-  await runCommand("git", ["commit", "-m", "init"], { cwd: root });
+  await runCommand("git", ["init", "-b", "main"], { cwd: root, timeoutMs: 10_000 });
+  await runCommand("git", ["config", "user.email", "dex@test"], { cwd: root, timeoutMs: 5_000 });
+  await runCommand("git", ["config", "user.name", "Dex Test"], { cwd: root, timeoutMs: 5_000 });
+  await runCommand("git", ["config", "commit.gpgsign", "false"], { cwd: root, timeoutMs: 5_000 });
+  await runCommand("git", ["add", "-A"], { cwd: root, timeoutMs: 5_000 });
+  await runCommand("git", ["-c", "commit.gpgsign=false", "commit", "-m", "init"], {
+    cwd: root,
+    env: { GIT_TERMINAL_PROMPT: "0" },
+    timeoutMs: 10_000,
+  });
   return { root, home };
 }

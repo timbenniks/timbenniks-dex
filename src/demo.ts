@@ -182,6 +182,12 @@ export class DemoGithubProvider implements GitHostProvider {
     return pr;
   }
 
+  async mergePullRequest(number: number) {
+    const found = await this.getPullRequest(number);
+    found.state = "merged";
+    return found;
+  }
+
   failCheck(pr: number, name: string, description: string) {
     const found = this.prs.find((item) => item.number === pr);
     if (!found) return;
@@ -261,5 +267,6 @@ export function demoPr469(): PullRequest {
     ],
     linkedWorkItemIds: ["MCP-469"],
     headSha: "demo-seed-mcp-469",
+    files: ["src/profile/discovery.ts", "src/profile/types.ts", "test/profile.test.ts"],
   };
 }

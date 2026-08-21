@@ -41,6 +41,17 @@ export async function runCommand(
       options.timeoutMs != null
         ? setTimeout(() => {
             child.kill("SIGKILL");
+            if (settled) return;
+            settled = true;
+            resolve({
+              command,
+              args,
+              cwd,
+              stdout,
+              stderr: stderr || "timed out",
+              exitCode: 124,
+              durationMs: Date.now() - started,
+            });
           }, options.timeoutMs)
         : undefined;
 

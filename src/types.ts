@@ -104,6 +104,27 @@ export type PullRequest = {
   conversations: ReviewConversation[];
   linkedWorkItemIds: string[];
   headSha?: string;
+  files?: string[];
+};
+
+export type ChangeLayer = {
+  id: string;
+  name: string;
+  summary: string;
+  files: string[];
+  dependsOn: string[];
+};
+
+export type ChangeCohort = {
+  id: string;
+  name: string;
+  reason: string;
+  layers: ChangeLayer[];
+};
+
+export type ChangeStack = {
+  prNumber?: number;
+  cohorts: ChangeCohort[];
 };
 
 export type ReviewFinding = {
@@ -211,6 +232,7 @@ export type TaskEvidence = {
   pr?: PullRequest;
   findings: ReviewFinding[];
   acceptance?: AcceptanceCheck[];
+  changeStack?: ChangeStack;
   blocked?: boolean;
   blockReason?: string;
   humanApproved: boolean;

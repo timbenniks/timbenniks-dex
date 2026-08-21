@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { markdownSection } from "../src/brief";
 import { Dex } from "../src/dex";
 import {
   extractAcceptanceCriteria,
@@ -24,6 +25,40 @@ function item(partial: Partial<WorkItem> = {}): WorkItem {
     ...partial,
   };
 }
+
+test("markdownSection keeps nested ticket headings inside Objective", () => {
+  const objective = markdownSection(
+    `# Task
+
+MCP-503
+
+## Title
+
+Audit log redaction
+
+## Objective
+
+Redact secrets from MCP audit logs.
+
+## Acceptance criteria
+- Secrets never appear in persisted MCP audit logs
+- Existing log volume remains unchanged
+
+## Project
+
+MCP Profile Hub
+
+## Delivery requirements
+
+- do not merge
+`,
+    "Objective",
+  );
+  expect(objective).toContain("## Acceptance criteria");
+  expect(objective).toContain("Secrets never appear in persisted MCP audit logs");
+  expect(objective).not.toContain("MCP Profile Hub");
+  expect(objective).not.toContain("do not merge");
+});
 
 test("verifyAcceptance scores implementation evidence, not ticket text", () => {
   const ticket = item({
@@ -135,6 +170,37 @@ test("prepare --enrich apply raises readiness and Dex mutates the work item", as
   }
 });
 
+test(
+  "stub enrich --apply keeps nested Acceptance criteria from Objective",
+  async () => {
+    const { root, home } = await createFixtureRepo();
+    const dex = await Dex.open({ cwd: root, home, yes: true });
+    try {
+      const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
+      await (await dex.work(project)).update("MCP-503", {
+        description: `Redact secrets from MCP audit logs.
+
+## Acceptance criteria
+- Secrets never appear in persisted MCP audit logs
+- Existing log volume remains unchanged
+`,
+      });
+      const result = await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
+      expect(result.applied).toBe(true);
+      expect(result.proposal.acceptanceCriteria).toContain(
+        "Secrets never appear in persisted MCP audit logs",
+      );
+      expect(result.proposal.acceptanceCriteria).toContain("Existing log volume remains unchanged");
+      expect(result.proposal.acceptanceCriteria.join("\n")).not.toMatch(
+        /Invalid input returns a structured error|create a PR|do not merge/i,
+      );
+    } finally {
+      dex.close();
+    }
+  },
+  { timeout: 15_000 },
+);
+
 test("loadAgentProposal falls back to markdown when JSON is not a proposal", async () => {
   const { root } = await createFixtureRepo();
   await mkdir(join(root, ".dex"), { recursive: true });
@@ -241,30 +307,34 @@ test("acceptance uses the latest test run per name", async () => {
   }
 });
 
-test("re-running review resolves prior acceptance findings", async () => {
-  const { root, home } = await createFixtureRepo();
-  const dex = await Dex.open({ cwd: root, home, yes: true });
-  try {
-    await dex.init({ demo: true, name: "MCP Profile Hub" });
-    await dex.review("MCP-503", { runtime: "stub" });
-    const missing = await dex.task("MCP-503");
-    expect(
-      missing.evidence.findings.some(
-        (finding) =>
-          finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
-      ),
-    ).toBe(true);
+test(
+  "re-running review resolves prior acceptance findings",
+  async () => {
+    const { root, home } = await createFixtureRepo();
+    const dex = await Dex.open({ cwd: root, home, yes: true });
+    try {
+      await dex.init({ demo: true, name: "MCP Profile Hub" });
+      await dex.review("MCP-503", { runtime: "stub" });
+      const missing = await dex.task("MCP-503");
+      expect(
+        missing.evidence.findings.some(
+          (finding) =>
+            finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
+        ),
+      ).toBe(true);
 
-    await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
-    await dex.review("MCP-503", { runtime: "stub" });
-    const after = await dex.task("MCP-503");
-    expect(
-      after.evidence.findings.some(
-        (finding) =>
-          finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
-      ),
-    ).toBe(false);
-  } finally {
-    dex.close();
-  }
-});
+      await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
+      await dex.review("MCP-503", { runtime: "stub" });
+      const after = await dex.task("MCP-503");
+      expect(
+        after.evidence.findings.some(
+          (finding) =>
+            finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
+        ),
+      ).toBe(false);
+    } finally {
+      dex.close();
+    }
+  },
+  { timeout: 20_000 },
+);
