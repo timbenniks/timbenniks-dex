@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { markdownSection } from "./brief";
 import type { LoadedProject } from "./config";
 import { type DexDb, id, now } from "./db";
 import type { DemoGithubProvider } from "./demo";
@@ -338,22 +339,6 @@ export class AcpAgentRuntime implements AgentRuntime {
 
 function quote(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function markdownSection(text: string, heading: string) {
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex(
-    (line) =>
-      line
-        .replace(/^#+\s*/, "")
-        .trim()
-        .toLowerCase() === heading.toLowerCase(),
-  );
-  if (start < 0) return undefined;
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^#+\s+\S/.test(line.trim()));
-  const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
-  return body || undefined;
 }
 
 async function stampPrHead(git: GitCli, host: GitHostProvider, workItemId: string, branch: string) {
