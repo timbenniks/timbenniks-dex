@@ -1,0 +1,4 @@
+{
+  "name": "timbenniks-dex",
+  "install": "npm ci"
+}
