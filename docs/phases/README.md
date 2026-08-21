@@ -21,6 +21,7 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 10 | Polish | done (palette, inspector, themes, merge) |
 | 11 | v1 runtimes | done (ACP adapter + Codex/Pi command mapping) |
 | 12 | Change stack | done (heuristic PR architecture walk) |
+| 13 | PR diff view | done (`dex diff`, numbered unified diff) |
 
 ## Definition of done for this milestone
 

@@ -1,11 +1,13 @@
 import { ansi, pad, symbol } from "./ansi";
 import type { Dex } from "./dex";
+import { formatDiff } from "./diff";
 import type { EnrichmentProposal } from "./enrich";
 import { greeting, mascot } from "./personality";
 import { type deriveState, latestTestsByName, stateLabel } from "./state";
 import type {
   AcceptanceCheck,
   AgentSession,
+  ChangeStack,
   CheckResult,
   DexEvent,
   PullRequest,
@@ -181,7 +183,7 @@ export function printReadiness(id: string, assessment: ReadinessAssessment) {
   }
 }
 
-export function printPr(pr: PullRequest, stack?: import("./types").ChangeStack) {
+export function printPr(pr: PullRequest, stack?: ChangeStack) {
   console.log(ansi.bold(`PR #${pr.number}  ${pr.title}`));
   console.log(ansi.dim(`${pr.url}`));
   console.log(
@@ -207,6 +209,17 @@ export function printPr(pr: PullRequest, stack?: import("./types").ChangeStack) 
       for (const file of layer.files.slice(0, 8)) console.log(`   ${file}`);
     }
   }
+}
+
+export function printPrDiff(pr: PullRequest, raw: string, stack?: ChangeStack) {
+  printPr(pr, stack);
+  console.log();
+  console.log(ansi.dim("DIFF"));
+  if (!raw.trim()) {
+    console.log(ansi.dim("No diff available."));
+    return;
+  }
+  console.log(formatDiff(raw));
 }
 
 export function printSessions(active: AgentSession[], recent: AgentSession[]) {

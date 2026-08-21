@@ -13,6 +13,7 @@ import {
   printHome,
   printNext,
   printPr,
+  printPrDiff,
   printReadiness,
   printSessions,
   printStatus,
@@ -332,6 +333,21 @@ const pr = defineCommand({
   },
 });
 
+const diff = defineCommand({
+  meta: { name: "diff", description: "Show a pull request diff with line numbers" },
+  args: {
+    target: { type: "positional", description: "Task id or PR number", required: false },
+    json: jsonArg,
+  },
+  async run({ args }) {
+    await withDex({}, async (dex) => {
+      const result = await dex.diff(args.target);
+      if (args.json) jsonOut({ pr: result.pr, diff: result.raw, stack: result.stack });
+      else printPrDiff(result.pr, result.raw, result.stack);
+    });
+  },
+});
+
 const review = defineCommand({
   meta: { name: "review", description: "Run the review agent against a task or PR" },
   args: {
@@ -574,6 +590,7 @@ const main = defineCommand({
     next,
     prs,
     pr,
+    diff,
     review,
     fix,
     test,

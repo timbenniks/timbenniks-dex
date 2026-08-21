@@ -109,6 +109,14 @@ export class GithubProvider implements GitHostProvider {
     return await this.getPullRequest(number);
   }
 
+  async diffPullRequest(number: number) {
+    const result = await runCommand("gh", ["pr", "diff", String(number), ...this.repoArgs()], {
+      reject: false,
+      timeoutMs: 8000,
+    });
+    return result.exitCode === 0 ? result.stdout : "";
+  }
+
   private async hydrate(row: GhPr): Promise<PullRequest> {
     const checks = await this.getChecks(row.number);
     const conversations = await this.conversations(row.number);

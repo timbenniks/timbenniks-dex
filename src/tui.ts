@@ -23,6 +23,7 @@ const PALETTE = [
   { id: "test", label: "Run local validation" },
   { id: "approve", label: "Record human approval" },
   { id: "merge", label: "Merge a ready PR" },
+  { id: "diff", label: "Show PR diff" },
   { id: "sync", label: "Refresh Jira and GitHub" },
   { id: "quit", label: "Quit Dex" },
 ];
@@ -334,7 +335,9 @@ class DexTui {
     }
   }
 
-  private async action(kind: "start" | "fix" | "review" | "test" | "enrich" | "approve" | "merge") {
+  private async action(
+    kind: "start" | "fix" | "review" | "test" | "enrich" | "approve" | "merge" | "diff",
+  ) {
     const snapshot = this.rows()[this.selected];
     if (!snapshot) return;
     const id = snapshot.evidence.workItem.id;
@@ -348,6 +351,7 @@ class DexTui {
       if (kind === "enrich") await this.dex.enrich(id, { apply: true, yes: true });
       if (kind === "approve") await this.dex.approve(id);
       if (kind === "merge") await this.dex.merge(id, { yes: true });
+      if (kind === "diff") this.overlay = "inspect";
       await this.refresh();
       this.status = `${kind} ${id} done`;
     } catch (error) {
@@ -383,7 +387,8 @@ class DexTui {
       id === "test" ||
       id === "enrich" ||
       id === "approve" ||
-      id === "merge"
+      id === "merge" ||
+      id === "diff"
     ) {
       await this.action(id);
     }
@@ -531,6 +536,7 @@ function detailCopy(snapshot: TaskSnapshot, screen: Screen | "inspect") {
     lines.push("", "Change stack");
     for (const [index, layer] of layers.entries()) {
       lines.push(`${index + 1}. ${layer.name}`);
+      for (const file of layer.files.slice(0, 4)) lines.push(`   ${file}`);
     }
   }
   if (snapshot.evidence.acceptance?.length) {
