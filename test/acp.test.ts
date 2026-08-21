@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { AcpClient, permissionOptionId } from "../src/acp";
+import { AcpClient, acpActivityLines, permissionOptionId } from "../src/acp";
 import { writeYaml } from "../src/config";
 import { Dex } from "../src/dex";
 import { createFixtureRepo } from "./helpers";
@@ -21,6 +21,37 @@ test("ACP client initializes a session and records updates", async () => {
   } finally {
     await client.close();
   }
+});
+
+test("acpActivityLines summarizes message, thought, and tool updates", () => {
+  expect(
+    acpActivityLines([
+      {
+        method: "session/update",
+        params: {
+          update: { sessionUpdate: "tool_call", title: "Read", status: "pending" },
+        },
+      },
+      {
+        method: "session/update",
+        params: {
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "checking the worktree" },
+          },
+        },
+      },
+      {
+        method: "session/update",
+        params: {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "mock acp complete" },
+          },
+        },
+      },
+    ]),
+  ).toEqual(["tool  Read  pending", "thought  checking the worktree", "mock acp complete"]);
 });
 
 test("permissionOptionId only selects allow options", () => {
@@ -77,6 +108,7 @@ test(
         const sent = await dex.send("MCP-482", "Also cover the error path.");
         expect(sent.status).toBe("running");
         expect(Number(sent.metadata?.updates)).toBeGreaterThan(1);
+        expect(sent.metadata?.activities).toContain("mock acp complete");
         const transcript = await Bun.file(join(started.worktree.path, ".dex", "acp.json")).json();
         expect(transcript.sessionId).toBe("sess-mock");
         expect(transcript.stopReason).toBe("end_turn");

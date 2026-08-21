@@ -376,6 +376,7 @@ export class AcpAgentRuntime implements AgentRuntime {
         updates: prompted.updates,
         permissions: prompted.permissions,
         lastActivity: prompted.lastActivity,
+        activities: prompted.activities,
       };
       this.db.updateAgentRun(session);
       host.unref();
@@ -401,6 +402,7 @@ export class AcpAgentRuntime implements AgentRuntime {
       updates: prompted.updates,
       permissions: prompted.permissions,
       lastActivity: prompted.lastActivity,
+      activities: prompted.activities,
     };
     this.db.updateAgentRun(session);
   }
@@ -451,6 +453,7 @@ type HostPromptResult = {
   updates?: number;
   permissions?: number;
   lastActivity?: string;
+  activities?: string[];
 };
 
 function socketOf(session: AgentSession) {

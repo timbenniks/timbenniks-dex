@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, unlinkSync } from "node:fs";
-import { AcpClient, type JsonRpcMessage, lastAcpActivity } from "./acp";
+import { AcpClient, acpActivityLines, type JsonRpcMessage, lastAcpActivity } from "./acp";
 
 const argv = process.argv.slice(2);
 const dash = argv.indexOf("--");
@@ -32,15 +32,28 @@ if (existsSync(socketPath)) unlinkSync(socketPath);
 const client = AcpClient.spawn(agentBin, agentArgs, cwd, { autoAllow, timeoutMs: 20_000 });
 let lastStopReason: string | undefined;
 
+function activityPayload() {
+  const activities = acpActivityLines(client.updates);
+  return {
+    sessionId: client.sessionId,
+    updates: client.updates.length,
+    permissions: client.permissions.length,
+    lastActivity: lastAcpActivity(client.updates),
+    activities,
+    autoAllow,
+  };
+}
+
 function writeTranscript() {
   if (!transcriptPath) return;
   const payload = {
     ready: true,
-    sessionId: client.sessionId,
     stopReason: lastStopReason,
     updates: client.updates,
     permissions: client.permissions,
+    sessionId: client.sessionId,
     lastActivity: lastAcpActivity(client.updates),
+    activities: acpActivityLines(client.updates),
     autoAllow,
   };
   void Bun.write(transcriptPath, `${JSON.stringify(payload, null, 2)}\n`);
@@ -48,13 +61,7 @@ function writeTranscript() {
 
 async function handle(message: JsonRpcMessage) {
   if (message.method === "status") {
-    return {
-      sessionId: client.sessionId,
-      updates: client.updates.length,
-      permissions: client.permissions.length,
-      lastActivity: lastAcpActivity(client.updates),
-      autoAllow,
-    };
+    return activityPayload();
   }
   if (message.method === "prompt") {
     const text = String((message.params as { text?: string } | undefined)?.text ?? "");
@@ -63,10 +70,7 @@ async function handle(message: JsonRpcMessage) {
     writeTranscript();
     return {
       stopReason: prompted.stopReason,
-      sessionId: client.sessionId,
-      updates: client.updates.length,
-      permissions: client.permissions.length,
-      lastActivity: lastAcpActivity(client.updates),
+      ...activityPayload(),
     };
   }
   if (message.method === "shutdown") {

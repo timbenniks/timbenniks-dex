@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { demoPr469 } from "../src/demo";
-import { compactDetail, homeCopy, prDetail, reviewTargets, workDetail } from "../src/screens";
+import {
+  agentDetail,
+  compactDetail,
+  homeCopy,
+  prDetail,
+  reviewTargets,
+  workDetail,
+} from "../src/screens";
 import { buildChangeStack } from "../src/stack";
 import type { TaskSnapshot } from "../src/types";
 
@@ -111,4 +118,29 @@ test("review targets include findings and unresolved comments", () => {
     targets.some((target) => target.file === "src/profile/discovery.ts" && target.line === 82),
   ).toBe(true);
   expect(targets.length).toBeGreaterThan(1);
+});
+
+test("agent detail lists session activity", () => {
+  const item = snapshot();
+  item.evidence.agent = {
+    id: "run-1",
+    projectId: "p",
+    workItemId: "MCP-469",
+    runtime: "acp",
+    agent: "claude",
+    role: "implementation",
+    status: "running",
+    startedAt: "2026-01-01T00:00:00.000Z",
+    metadata: {
+      lastActivity: "mock acp complete",
+      updates: 2,
+      activities: ["tool  Read  completed", "mock acp complete"],
+    },
+  };
+  const text = agentDetail(item);
+  expect(text).toContain("claude");
+  expect(text).toContain("Activity");
+  expect(text).toContain("tool  Read  completed");
+  expect(text).toContain("mock acp complete");
+  expect(text).toContain("Updates     2");
 });
