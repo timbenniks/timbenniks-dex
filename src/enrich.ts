@@ -167,7 +167,8 @@ export async function loadAgentProposal(
   const jsonPath = join(cwd, ".dex", "ticket-proposal.json");
   const mdPath = join(cwd, ".dex", "ticket-proposal.md");
   try {
-    return parseProposalFromText(await readFile(jsonPath, "utf8"), item);
+    const fromJson = parseProposalFromText(await readFile(jsonPath, "utf8"), item);
+    if (fromJson) return fromJson;
   } catch {
     // fall through to markdown
   }

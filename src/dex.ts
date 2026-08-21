@@ -765,10 +765,20 @@ export class Dex {
   async approve(taskId: string) {
     const project = await this.resolveProject();
     const snapshot = await this.task(taskId, project);
+    const pr = snapshot.evidence.pr;
+    if (!pr?.number || !pr.headSha) {
+      throw new DexError(
+        `Cannot record approval for ${snapshot.evidence.workItem.id} without a PR head SHA.`,
+        {
+          code: "APPROVAL_UNBOUND",
+          hint: "Open or refresh the pull request so Dex can bind approval to its current head, then re-run `dex approve`.",
+        },
+      );
+    }
     this.db.setState(approvalKey(project.config.project.id, snapshot.evidence.workItem.id), {
       approved: true,
-      prNumber: snapshot.evidence.pr?.number,
-      headSha: snapshot.evidence.pr?.headSha,
+      prNumber: pr.number,
+      headSha: pr.headSha,
       at: now(),
     } satisfies LocalApproval);
     await this.emit({

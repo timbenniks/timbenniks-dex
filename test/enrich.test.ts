@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Dex } from "../src/dex";
-import { extractAcceptanceCriteria, proposeEnrichment, verifyAcceptance } from "../src/enrich";
+import {
+  extractAcceptanceCriteria,
+  loadAgentProposal,
+  proposeEnrichment,
+  verifyAcceptance,
+} from "../src/enrich";
 import type { WorkItem } from "../src/types";
 import { createFixtureRepo } from "./helpers";
 
@@ -116,6 +122,9 @@ test("prepare --enrich apply raises readiness and Dex mutates the work item", as
     expect(result.applied).toBe(true);
     expect(result.session.status).toBe("completed");
     expect(result.proposal.acceptanceCriteria.length).toBeGreaterThan(0);
+    expect(result.proposal.acceptanceCriteria.join("\n")).not.toMatch(
+      /create a PR|include test evidence|do not merge|npm run /i,
+    );
     expect(result.after?.score ?? 0).toBeGreaterThan(before.score);
     const itemAfter = await (await dex.work(result.project)).getWorkItem("MCP-503");
     expect(itemAfter.description).toContain("Acceptance criteria");
@@ -124,6 +133,17 @@ test("prepare --enrich apply raises readiness and Dex mutates the work item", as
   } finally {
     dex.close();
   }
+});
+
+test("loadAgentProposal falls back to markdown when JSON is not a proposal", async () => {
+  const { root } = await createFixtureRepo();
+  await mkdir(join(root, ".dex"), { recursive: true });
+  await writeFile(join(root, ".dex", "ticket-proposal.json"), "{}\n", "utf8");
+  const markdown = proposeEnrichment(item()).description;
+  await writeFile(join(root, ".dex", "ticket-proposal.md"), markdown, "utf8");
+  const loaded = await loadAgentProposal(root, item());
+  expect(loaded?.description).toBe(markdown);
+  expect(loaded?.acceptanceCriteria.length).toBeGreaterThan(1);
 });
 
 test("approve is bound to the current PR head and goes stale after a new sha", async () => {
@@ -145,6 +165,17 @@ test("approve is bound to the current PR head and goes stale after a new sha", a
     const stale = await dex.task("MCP-469");
     expect(stale.evidence.humanApproved).toBe(false);
     expect(stale.state).toBe("HUMAN_REVIEW");
+  } finally {
+    dex.close();
+  }
+});
+
+test("approve refuses to record success without a bindable PR head SHA", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    await dex.init({ demo: true, name: "MCP Profile Hub" });
+    await expect(dex.approve("MCP-503")).rejects.toMatchObject({ code: "APPROVAL_UNBOUND" });
   } finally {
     dex.close();
   }

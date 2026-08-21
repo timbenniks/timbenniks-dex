@@ -114,8 +114,8 @@ export class StubAgentRuntime implements AgentRuntime {
       const proposal = proposeEnrichment({
         id: input.workItemId,
         provider: "stub",
-        title: input.workItemId,
-        description: input.prompt,
+        title: markdownSection(input.prompt, "Title") ?? input.workItemId,
+        description: markdownSection(input.prompt, "Objective"),
         status: "To Do",
         statusGroup: "ready",
         labels: [],
@@ -267,6 +267,22 @@ export function resolveRuntime(
 
 function quote(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function markdownSection(text: string, heading: string) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex(
+    (line) =>
+      line
+        .replace(/^#+\s*/, "")
+        .trim()
+        .toLowerCase() === heading.toLowerCase(),
+  );
+  if (start < 0) return undefined;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^#+\s+\S/.test(line.trim()));
+  const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  return body || undefined;
 }
 
 async function stampPrHead(git: GitCli, host: GitHostProvider, workItemId: string, branch: string) {
