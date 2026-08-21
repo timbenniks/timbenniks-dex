@@ -181,6 +181,7 @@ export type AgentRunInput = {
   branch: string;
   prompt: string;
   command?: string;
+  yes?: boolean;
 };
 
 export type AgentSession = {

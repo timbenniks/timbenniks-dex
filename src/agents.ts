@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AcpClient } from "./acp";
+import { acpHostPath, callAcpHost, waitForPath } from "./acp";
 import { markdownSection } from "./brief";
 import type { LoadedProject } from "./config";
 import { type DexDb, id, now } from "./db";
@@ -325,7 +325,32 @@ export class AcpAgentRuntime implements AgentRuntime {
       });
     }
 
-    const client = AcpClient.spawn(resolved, parts.slice(1), input.worktreePath);
+    const socket = join(input.worktreePath, ".dex", "acp.sock");
+    const transcript = join(input.worktreePath, ".dex", "acp.json");
+    const hostLog = join(input.worktreePath, ".dex", "acp-host.log");
+    const autoAllow = Boolean(input.yes);
+    const host = Bun.spawn(
+      [
+        process.execPath,
+        acpHostPath,
+        "--cwd",
+        input.worktreePath,
+        "--socket",
+        socket,
+        "--transcript",
+        transcript,
+        ...(autoAllow ? ["--yes"] : []),
+        "--",
+        resolved,
+        ...parts.slice(1),
+      ],
+      {
+        cwd: input.worktreePath,
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: Bun.file(hostLog),
+      },
+    );
     const session: AgentSession = {
       id: id(),
       projectId: input.projectId,
@@ -334,63 +359,111 @@ export class AcpAgentRuntime implements AgentRuntime {
       agent: input.agent,
       role: input.role,
       status: "running",
-      pid: client.pid,
+      pid: host.pid,
       startedAt: now(),
-      metadata: { transport: "acp", command },
+      metadata: { transport: "acp", command, socket, transcript, autoAllow },
     };
     this.db.insertAgentRun(session);
     try {
-      const initialize = await client.initialize();
-      const created = await client.newSession(input.worktreePath);
-      const prompted = await client.prompt(input.prompt.slice(0, 8000));
-      await writeFile(
-        join(input.worktreePath, ".dex", "acp.json"),
-        `${JSON.stringify(
-          {
-            handshake,
-            initialize,
-            sessionId: created.sessionId,
-            stopReason: prompted.stopReason,
-            updates: client.updates,
-            permissions: client.permissions,
-          },
-          null,
-          2,
-        )}\n`,
-        "utf8",
-      );
-      session.status = "completed";
-      session.completedAt = now();
+      await waitForPath(socket);
+      const prompted = (await callAcpHost(socket, "prompt", {
+        text: input.prompt.slice(0, 8000),
+      })) as HostPromptResult;
       session.metadata = {
         ...session.metadata,
-        acpSessionId: created.sessionId,
+        acpSessionId: prompted.sessionId,
         stopReason: prompted.stopReason,
-        updates: client.updates.length,
+        updates: prompted.updates,
+        permissions: prompted.permissions,
+        lastActivity: prompted.lastActivity,
       };
       this.db.updateAgentRun(session);
+      host.unref();
       return session;
     } catch (error) {
+      host.kill();
       session.status = "failed";
       session.completedAt = now();
       session.metadata = { ...session.metadata, error: String(error) };
       this.db.updateAgentRun(session);
       throw error;
-    } finally {
-      await client.close();
     }
   }
 
   async send(sessionId: string, message: string) {
-    await new TerminalAgentRuntime(this.db).send(sessionId, message);
+    const session = this.requireRunning(sessionId);
+    const socket = socketOf(session);
+    const prompted = (await callAcpHost(socket, "prompt", { text: message })) as HostPromptResult;
+    session.metadata = {
+      ...session.metadata,
+      acpSessionId: prompted.sessionId,
+      stopReason: prompted.stopReason,
+      updates: prompted.updates,
+      permissions: prompted.permissions,
+      lastActivity: prompted.lastActivity,
+    };
+    this.db.updateAgentRun(session);
   }
 
   async stop(sessionId: string) {
+    const session = this.db.getAgentRun(sessionId);
+    if (!session) return;
+    const socket =
+      typeof session.metadata?.socket === "string" ? session.metadata.socket : undefined;
+    if (socket) {
+      try {
+        await callAcpHost(socket, "shutdown", {}, 2_000);
+      } catch {
+        // fall through to kill
+      }
+    }
     await new TerminalAgentRuntime(this.db).stop(sessionId);
   }
 
   async attach(sessionId: string) {
-    await new TerminalAgentRuntime(this.db).attach(sessionId);
+    const session = this.db.getAgentRun(sessionId);
+    const activity = lastAcpActivityFrom(session);
+    if (!activity) {
+      throw new DexError("ACP sessions have no tmux pane to attach.", {
+        code: "SESSION_NO_TTY",
+        hint: 'Use `dex send <task> "follow up"` or inspect .dex/acp.json.',
+      });
+    }
+    console.log(activity);
   }
+
+  private requireRunning(sessionId: string) {
+    const session = this.db.getAgentRun(sessionId);
+    if (session?.status !== "running") {
+      throw new DexError("ACP session is not running.", {
+        code: "ACP_NO_SESSION",
+        hint: "Start the task with `--runtime acp` first.",
+      });
+    }
+    socketOf(session);
+    return session;
+  }
+}
+
+type HostPromptResult = {
+  stopReason?: string;
+  sessionId?: string;
+  updates?: number;
+  permissions?: number;
+  lastActivity?: string;
+};
+
+function socketOf(session: AgentSession) {
+  const socket = session.metadata?.socket;
+  if (typeof socket !== "string") {
+    throw new DexError("ACP session has no host socket.", { code: "ACP_HOST" });
+  }
+  return socket;
+}
+
+function lastAcpActivityFrom(session?: AgentSession) {
+  const value = session?.metadata?.lastActivity;
+  return typeof value === "string" ? value : undefined;
 }
 
 function quote(value: string) {

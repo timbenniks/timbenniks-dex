@@ -438,6 +438,7 @@ export class Dex {
       branch: worktree.branch,
       prompt,
       command: project.config.agents.implementation.command,
+      yes: options.yes || this.yes,
     });
     await this.emit({
       projectId: project.config.project.id,
@@ -499,6 +500,7 @@ export class Dex {
       branch: worktree.branch,
       prompt,
       command: project.config.agents.fix.command,
+      yes: options.yes || this.yes,
     });
     await this.emit({
       projectId: project.config.project.id,
@@ -537,6 +539,7 @@ export class Dex {
       branch: worktree.branch,
       prompt,
       command: project.config.agents.review.command,
+      yes: this.yes,
     });
     await this.emit({
       projectId: project.config.project.id,
@@ -640,6 +643,33 @@ export class Dex {
     return selected;
   }
 
+  async send(target: string, message: string) {
+    const project = await this.resolveProject();
+    const runs = this.db.listAgentRuns(project.config.project.id);
+    const selected = runs.find(
+      (run) => (run.workItemId === target || run.id === target) && run.status === "running",
+    );
+    if (!selected) {
+      throw new DexError(`No running session found for ${target}.`, {
+        code: "SESSION_UNKNOWN",
+        hint: 'Start the task first, then `dex send <task> "follow up"`.',
+      });
+    }
+    const runtime = new AgentRuntimeRegistry(this.db, await this.gitHost(project)).runtime(
+      selected.runtime,
+    );
+    await runtime.send(selected.id, message);
+    const updated = this.db.getAgentRun(selected.id) ?? selected;
+    await this.emit({
+      projectId: project.config.project.id,
+      taskId: selected.workItemId,
+      sessionId: selected.id,
+      type: "agent.started",
+      summary: `Sent follow-up to ${selected.agent} on ${selected.workItemId}`,
+    });
+    return updated;
+  }
+
   async stop(target: string) {
     const project = await this.resolveProject();
     const runs = this.db.listAgentRuns(project.config.project.id);
@@ -658,7 +688,7 @@ export class Dex {
       type: "agent.failed",
       summary: `Stopped ${selected.agent} on ${selected.workItemId}`,
     });
-    return selected;
+    return this.db.getAgentRun(selected.id) ?? selected;
   }
 
   async history(target?: string) {
@@ -754,6 +784,7 @@ export class Dex {
       branch: snapshot.evidence.worktree?.branch ?? "main",
       prompt,
       command: project.config.agents.ticket.command,
+      yes: options.yes || this.yes,
     });
     await this.emit({
       projectId: project.config.project.id,
