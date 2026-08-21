@@ -1,4 +1,4 @@
 {
   "name": "dex",
-  "install": "command -v bun >/dev/null 2>&1 || (curl -fsSL https://bun.sh/install | bash); export PATH=\"$HOME/.bun/bin:$PATH\"; bun install"
+  "install": "export PATH=\"$HOME/.bun/bin:$PATH\"; command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash; export PATH=\"$HOME/.bun/bin:$PATH\"; bun install"
 }
