@@ -19,7 +19,7 @@ import {
 import { type CredentialStore, createCredentialStore, resolveJiraToken } from "./credentials";
 import { type DexDb, id, now, openDb } from "./db";
 import { DemoGithubProvider, DemoWorkProvider } from "./demo";
-import { proposalToPatch, proposeEnrichment, verifyAcceptance } from "./enrich";
+import { loadAgentProposal, proposalToPatch, proposeEnrichment, verifyAcceptance } from "./enrich";
 import { DexError } from "./errors";
 import { findGitRoot, GitCli } from "./git";
 import { extractWorkItemIds, GithubProvider } from "./github";
@@ -29,7 +29,7 @@ import { type DexPaths, resolvePaths } from "./paths";
 import { maybeJoke } from "./personality";
 import type { GitHostProvider, WorkProvider } from "./providers";
 import { assessReadiness } from "./readiness";
-import { deriveState, recommend } from "./state";
+import { deriveState, latestTestsByName, recommend } from "./state";
 import { TestRunner } from "./tests";
 import type {
   AgentRole,
@@ -330,25 +330,30 @@ export class Dex {
       // cached
     }
 
+    const worktree = this.db.activeWorktree(loaded.config.project.id, item.id);
+    if (pr && !pr.headSha && worktree) {
+      const sha = await new GitCli(worktree.path).headSha();
+      if (sha) {
+        pr.headSha = sha;
+        this.db.upsertPullRequest(loaded.config.project.id, item.id, pr);
+      }
+    }
+
     const githubApproved =
       pr?.reviewDecision === "APPROVED" ||
       pr?.reviews.some((review) => review.state === "APPROVED") === true;
-    const localApproved = Boolean(
-      this.db.getState<{ approved?: boolean }>(approvalKey(loaded.config.project.id, item.id))
-        ?.approved,
+    const localApproved = approvalMatches(
+      this.db.getState<LocalApproval>(approvalKey(loaded.config.project.id, item.id)),
+      pr,
     );
     const evidenceTests = this.db.listTestRuns(loaded.config.project.id, item.id);
-    const latestByName: Record<string, (typeof evidenceTests)[number]> = {};
-    for (const run of evidenceTests) {
-      latestByName[run.name] ??= run;
-    }
-    const latestTests = Object.values(latestByName);
+    const latestTests = latestTestsByName(evidenceTests);
     const testsPassed =
       latestTests.length > 0 && latestTests.every((run) => run.status === "passed");
     const evidence = {
       workItem: item,
       readiness: assessReadiness(item),
-      worktree: this.db.activeWorktree(loaded.config.project.id, item.id),
+      worktree,
       agent: this.db.latestAgentRun(loaded.config.project.id, item.id),
       tests: evidenceTests,
       pr,
@@ -680,7 +685,7 @@ export class Dex {
     const project = await this.resolveProject();
     const snapshot = await this.task(taskId, project);
     const item = snapshot.evidence.workItem;
-    const proposal = proposeEnrichment(item);
+    const localDraft = proposeEnrichment(item);
     const cwd = snapshot.evidence.worktree?.path ?? project.root;
     const prompt = await buildBrief({
       project,
@@ -720,6 +725,18 @@ export class Dex {
       metadata: { apply: Boolean(options.apply) },
     });
 
+    if (options.apply && session.status !== "completed") {
+      throw new DexError("Ticket agent is still running; Dex will not apply a local draft.", {
+        code: "ENRICH_AGENT_PENDING",
+        hint: `Wait for the ticket agent to finish, then re-run \`dex prepare ${item.id} --enrich --apply\`.`,
+      });
+    }
+
+    const proposal =
+      session.status === "completed"
+        ? ((await loadAgentProposal(cwd, item)) ?? localDraft)
+        : localDraft;
+
     if (options.apply) {
       await this.permit(project, "jira_edit", options.yes);
       await (await this.work(project)).update(item.id, proposalToPatch(proposal));
@@ -750,8 +767,10 @@ export class Dex {
     const snapshot = await this.task(taskId, project);
     this.db.setState(approvalKey(project.config.project.id, snapshot.evidence.workItem.id), {
       approved: true,
+      prNumber: snapshot.evidence.pr?.number,
+      headSha: snapshot.evidence.pr?.headSha,
       at: now(),
-    });
+    } satisfies LocalApproval);
     await this.emit({
       projectId: project.config.project.id,
       taskId: snapshot.evidence.workItem.id,
@@ -893,8 +912,23 @@ function implementationEvidence(pr?: PullRequest) {
   ].join("\n");
 }
 
+type LocalApproval = {
+  approved?: boolean;
+  prNumber?: number;
+  headSha?: string;
+  at?: string;
+};
+
 function approvalKey(projectId: string, taskId: string) {
   return `approval:${projectId}:${taskId}`;
+}
+
+function approvalMatches(
+  record: LocalApproval | undefined,
+  pr?: { number: number; headSha?: string },
+) {
+  if (!record?.approved || !pr) return false;
+  return record.prNumber === pr.number && Boolean(record.headSha) && record.headSha === pr.headSha;
 }
 
 function slugId(name: string) {

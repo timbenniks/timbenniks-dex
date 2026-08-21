@@ -1,26 +1,36 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { Dex } from "../src/dex";
 import { extractAcceptanceCriteria, proposeEnrichment, verifyAcceptance } from "../src/enrich";
+import type { WorkItem } from "../src/types";
 import { createFixtureRepo } from "./helpers";
 
-test("verifyAcceptance scores implementation evidence, not ticket text", () => {
-  const item = {
+function item(partial: Partial<WorkItem> = {}): WorkItem {
+  return {
     id: "MCP-503",
     provider: "demo",
     title: "Audit log redaction",
+    description: "Redact secrets from MCP audit logs.",
+    status: "To Do",
+    statusGroup: "ready",
+    labels: [],
+    ...partial,
+  };
+}
+
+test("verifyAcceptance scores implementation evidence, not ticket text", () => {
+  const ticket = item({
     description: `Acceptance criteria
 - Secrets are redacted from MCP audit logs
 - Existing log volume remains unchanged
 `,
-    status: "To Do",
-    statusGroup: "ready" as const,
-    labels: [],
-  };
-  const fromTicket = verifyAcceptance({ item, testsPassed: false });
+  });
+  const fromTicket = verifyAcceptance({ item: ticket, testsPassed: false });
   expect(fromTicket.every((check) => check.state === "fail")).toBe(true);
 
   const fromImpl = verifyAcceptance({
-    item,
+    item: ticket,
     testsPassed: true,
     prBody: "Secrets are redacted from MCP audit logs.",
     implementationText: "Existing log volume remains unchanged in src/logging.",
@@ -28,73 +38,71 @@ test("verifyAcceptance scores implementation evidence, not ticket text", () => {
   expect(fromImpl.every((check) => check.state === "pass")).toBe(true);
 });
 
+test("acceptance coverage ignores ticket text and does not pass on tests alone", () => {
+  const ticket = item({
+    description: `Acceptance criteria
+- Redact secrets from MCP audit logs before persistence
+- Invalid payloads return a structured error`,
+  });
+  const checks = verifyAcceptance({
+    item: ticket,
+    testsPassed: true,
+    prBody: "Fixes the reporter.",
+    implementationText: "console.log('hello')",
+  });
+  expect(checks.length).toBe(2);
+  expect(checks.every((check) => check.state === "pass")).toBe(false);
+  expect(checks.every((check) => check.state === "warn" || check.state === "fail")).toBe(true);
+});
+
 test("extractAcceptanceCriteria reads body bullets after prefix stripping", () => {
   expect(
-    extractAcceptanceCriteria({
-      id: "MCP-491",
-      provider: "demo",
-      title: "OAuth errors",
-      description: `Surface OAuth error states.
+    extractAcceptanceCriteria(
+      item({
+        id: "MCP-491",
+        title: "OAuth errors",
+        description: `Surface OAuth error states.
 
 - Invalid tokens return a structured error
 - Refresh failures stay backwards compatible
 `,
-      status: "In Progress",
-      statusGroup: "active",
-      labels: [],
-    }),
+        status: "In Progress",
+        statusGroup: "active",
+      }),
+    ),
   ).toEqual([
     "Invalid tokens return a structured error",
     "Refresh failures stay backwards compatible",
   ]);
 });
 
+test("bullet lists without a heading still extract as acceptance criteria", () => {
+  const criteria = extractAcceptanceCriteria(
+    item({
+      description:
+        "- Profiles can be enumerated without initialization\n- Existing profiles continue working",
+    }),
+  );
+  expect(criteria).toEqual([
+    "Profiles can be enumerated without initialization",
+    "Existing profiles continue working",
+  ]);
+});
+
 test("applied enrichment headings round-trip relevant areas", () => {
-  const first = proposeEnrichment({
-    id: "MCP-503",
-    provider: "demo",
-    title: "Audit log redaction",
-    description: "Redact secrets from MCP audit logs.",
-    status: "To Do",
-    statusGroup: "ready",
-    labels: [],
-  });
+  const first = proposeEnrichment(item());
   expect(first.description).toContain("Relevant repository areas");
-  const second = proposeEnrichment({
-    id: "MCP-503",
-    provider: "demo",
-    title: "Audit log redaction",
-    description: first.description,
-    status: "To Do",
-    statusGroup: "ready",
-    labels: [],
-  });
+  const second = proposeEnrichment(item({ description: first.description }));
   expect(second.relevantAreas).toEqual(first.relevantAreas);
   expect(second.technicalContext).not.toContain("src/logging");
 });
 
 test("enrichment fills missing acceptance criteria", () => {
-  const proposal = proposeEnrichment({
-    id: "MCP-503",
-    provider: "demo",
-    title: "Audit log redaction",
-    description: "Redact secrets from MCP audit logs.",
-    status: "To Do",
-    statusGroup: "ready",
-    labels: [],
-  });
+  const proposal = proposeEnrichment(item());
   expect(proposal.acceptanceCriteria.length).toBeGreaterThan(1);
   expect(proposal.description).toContain("Acceptance criteria");
   expect(
-    extractAcceptanceCriteria({
-      id: "MCP-503",
-      provider: "demo",
-      title: "Audit log redaction",
-      description: proposal.description,
-      status: "To Do",
-      statusGroup: "ready",
-      labels: [],
-    }).length,
+    extractAcceptanceCriteria(item({ description: proposal.description })).length,
   ).toBeGreaterThan(0);
 });
 
@@ -106,16 +114,19 @@ test("prepare --enrich apply raises readiness and Dex mutates the work item", as
     const before = await dex.prepare("MCP-503");
     const result = await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
     expect(result.applied).toBe(true);
+    expect(result.session.status).toBe("completed");
     expect(result.proposal.acceptanceCriteria.length).toBeGreaterThan(0);
     expect(result.after?.score ?? 0).toBeGreaterThan(before.score);
-    const item = await (await dex.work(result.project)).getWorkItem("MCP-503");
-    expect(item.description).toContain("Acceptance criteria");
+    const itemAfter = await (await dex.work(result.project)).getWorkItem("MCP-503");
+    expect(itemAfter.description).toContain("Acceptance criteria");
+    expect(existsSync(join(root, ".dex", "ticket-proposal.json"))).toBe(true);
+    expect(itemAfter.description).toBe(result.proposal.description);
   } finally {
     dex.close();
   }
 });
 
-test("approve moves a green PR into READY_TO_MERGE", async () => {
+test("approve is bound to the current PR head and goes stale after a new sha", async () => {
   const { root, home } = await createFixtureRepo();
   const dex = await Dex.open({ cwd: root, home, yes: true });
   try {
@@ -123,9 +134,46 @@ test("approve moves a green PR into READY_TO_MERGE", async () => {
     await dex.fix("MCP-469", { runtime: "stub", yes: true });
     const waiting = await dex.task("MCP-469");
     expect(waiting.state).toBe("HUMAN_REVIEW");
+    expect(waiting.evidence.pr?.headSha).toBeTruthy();
+
     const approved = await dex.approve("MCP-469");
     expect(approved.evidence.humanApproved).toBe(true);
     expect(approved.state).toBe("READY_TO_MERGE");
+
+    const pr = approved.evidence.pr!;
+    pr.headSha = "changed-after-approval";
+    const stale = await dex.task("MCP-469");
+    expect(stale.evidence.humanApproved).toBe(false);
+    expect(stale.state).toBe("HUMAN_REVIEW");
+  } finally {
+    dex.close();
+  }
+});
+
+test("re-review replaces prior acceptance findings instead of stacking them", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    await dex.init({ demo: true, name: "MCP Profile Hub" });
+    await dex.start("MCP-482", { runtime: "stub", yes: true });
+    await dex.review("MCP-482", { runtime: "stub" });
+    const first = await dex.task("MCP-482");
+    const firstAcceptance = first.evidence.findings.filter((finding) =>
+      finding.title.startsWith("Acceptance:"),
+    );
+    expect(firstAcceptance.length).toBeGreaterThan(0);
+
+    await dex.review("MCP-482", { runtime: "stub" });
+    const second = await dex.task("MCP-482");
+    const secondAcceptance = second.evidence.findings.filter((finding) =>
+      finding.title.startsWith("Acceptance:"),
+    );
+    const open = secondAcceptance.filter((finding) => finding.status === "open");
+    const fails = (second.evidence.acceptance ?? []).filter((check) => check.state === "fail");
+    expect(open.length).toBe(fails.length);
+    expect(
+      secondAcceptance.filter((finding) => finding.status === "resolved").length,
+    ).toBeGreaterThanOrEqual(firstAcceptance.length);
   } finally {
     dex.close();
   }

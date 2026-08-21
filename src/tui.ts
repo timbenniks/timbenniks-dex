@@ -342,7 +342,7 @@ class DexTui {
   }
 
   private listLength() {
-    if (this.screen === "history") return this.events.length;
+    if (this.screen === "history") return Math.min(20, this.events.length);
     return this.rows().length;
   }
 

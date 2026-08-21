@@ -17,7 +17,7 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 6 | Tests + evidence | done |
 | 7 | Task state machine | done |
 | 8 | TUI cockpit | done (OpenTUI; text dashboard without TTY) |
-| 9 | Fix / review workflows | done (basic + acceptance checks) |
+| 9 | Fix / review workflows | done (acceptance evidence from PR/impl, SHA-bound approval) |
 | 10 | Polish | in progress (command palette, inspector, enrich/approve) |
 
 ## Definition of done for this milestone

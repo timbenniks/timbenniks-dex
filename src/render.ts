@@ -2,7 +2,7 @@ import { ansi, pad, symbol } from "./ansi";
 import type { Dex } from "./dex";
 import type { EnrichmentProposal } from "./enrich";
 import { greeting, mascot } from "./personality";
-import { type deriveState, stateLabel } from "./state";
+import { type deriveState, latestTestsByName, stateLabel } from "./state";
 import type {
   AcceptanceCheck,
   AgentSession,
@@ -71,7 +71,7 @@ export function printStatus(snapshot: TaskSnapshot) {
   console.log();
   console.log(ansi.dim("VALIDATION"));
   if (!evidence.tests.length) console.log(`${symbol("skip")} no local runs yet`);
-  for (const run of latestTests(evidence.tests)) {
+  for (const run of latestTestsByName(evidence.tests)) {
     console.log(
       `${run.status === "passed" ? symbol("ok") : symbol("fail")} ${run.name}${run.durationMs ? ansi.dim(`  ${ms(run.durationMs)}`) : ""}`,
     );
@@ -334,13 +334,6 @@ function glyphFor(state: ReturnType<typeof deriveState>) {
   if (state === "FIXING" || state === "FAILED" || state === "BLOCKED") return symbol("warn");
   if (state === "DONE" || state === "READY_TO_MERGE") return symbol("ok");
   return symbol("skip");
-}
-
-function latestTests(runs: TestRunRecord[]) {
-  const map = new Map<string, TestRunRecord>();
-  for (const run of [...runs].sort((a, b) => a.startedAt.localeCompare(b.startedAt)))
-    map.set(run.name, run);
-  return [...map.values()];
 }
 
 function ms(value: number) {

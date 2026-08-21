@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { AcceptanceCheck, WorkItem, WorkItemPatch } from "./types";
 
 export type EnrichmentProposal = {
@@ -17,15 +19,33 @@ export type EnrichmentProposal = {
 const SECTION =
   /^(goal|objective|expected behavior|technical context|relevant repository areas?|acceptance criteria|required tests?|non-goals?|constraints?|open questions?)\s*:?\s*$/i;
 
+const SECTION_KEY: Record<string, string> = {
+  goal: "goal",
+  objective: "objective",
+  "expected behavior": "expected behavior",
+  "technical context": "technical context",
+  "relevant repository area": "relevant repository area",
+  "relevant repository areas": "relevant repository area",
+  "acceptance criteria": "acceptance criteria",
+  "required test": "required tests",
+  "required tests": "required tests",
+  "non-goal": "non-goals",
+  "non-goals": "non-goals",
+  constraint: "constraints",
+  constraints: "constraints",
+  "open question": "open questions",
+  "open questions": "open questions",
+};
+
 export function parseTicketSections(description = "") {
   const sections: Record<string, string[]> = {};
   let current = "body";
   for (const raw of description.split(/\r?\n/)) {
     const line = raw.trim();
     const heading = line.replace(/^#+\s*/, "").replace(/^\*\*|\*\*$/g, "");
-    if (SECTION.test(heading)) {
-      current = heading.toLowerCase().replace(/:$/, "");
-      if (current === "relevant repository areas") current = "relevant repository area";
+    const key = sectionKey(heading);
+    if (key) {
+      current = key;
       sections[current] ??= [];
       continue;
     }
@@ -39,13 +59,8 @@ export function parseTicketSections(description = "") {
 export function extractAcceptanceCriteria(item: WorkItem): string[] {
   const sections = parseTicketSections(item.description);
   const fromSection = sections["acceptance criteria"];
-  const fromBody = (item.description ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("- ") || line.startsWith("* ") || /^\d+\./.test(line))
-    .map((line) => line.replace(/^[-*]\s+/, "").replace(/^\d+\.\s+/, ""));
-  const unique = [...new Set((fromSection ?? fromBody).filter((line) => line.length > 8))];
-  return unique.slice(0, 12);
+  const lines = fromSection?.length ? fromSection : extractListItems(item.description ?? "");
+  return [...new Set(lines.filter((line) => line.length > 8))].slice(0, 12);
 }
 
 export function proposeEnrichment(item: WorkItem): EnrichmentProposal {
@@ -61,19 +76,17 @@ export function proposeEnrichment(item: WorkItem): EnrichmentProposal {
     first(sections["technical context"]) ??
     "Follow existing project patterns. Prefer the smallest change that satisfies the criteria.";
   const areas = sections["relevant repository area"] ?? guessAreas(item);
-  const acceptance =
-    extractAcceptanceCriteria(item).length > 0
-      ? extractAcceptanceCriteria(item)
-      : [
-          `${item.title} is implemented in the existing architecture`,
-          "Invalid input returns a structured error",
-          "Existing behavior remains backwards compatible",
-          "Unit coverage is added or updated",
-        ];
-  const tests = sections["required tests"] ??
-    sections["required test"] ?? ["lint", "typecheck", "unit"];
-  const nonGoals = sections["non-goals"] ??
-    sections["non-goal"] ?? ["Unrelated refactors", "Drive-by dependency upgrades"];
+  const extracted = extractAcceptanceCriteria(item);
+  const acceptance = extracted.length
+    ? extracted
+    : [
+        `${item.title} is implemented in the existing architecture`,
+        "Invalid input returns a structured error",
+        "Existing behavior remains backwards compatible",
+        "Unit coverage is added or updated",
+      ];
+  const tests = sections["required tests"] ?? ["lint", "typecheck", "unit"];
+  const nonGoals = sections["non-goals"] ?? ["Unrelated refactors", "Drive-by dependency upgrades"];
   const constraints = sections.constraints ?? ["Do not merge", "Stay inside the task scope"];
   const questions = sections["open questions"] ?? [];
 
@@ -106,6 +119,63 @@ export function proposeEnrichment(item: WorkItem): EnrichmentProposal {
 
 export function proposalToPatch(proposal: EnrichmentProposal): WorkItemPatch {
   return { description: proposal.description };
+}
+
+export function parseProposalFromText(
+  text: string,
+  item: WorkItem,
+): EnrichmentProposal | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Partial<EnrichmentProposal>;
+      if (Array.isArray(parsed.acceptanceCriteria) && parsed.description) {
+        return {
+          ...proposeEnrichment(item),
+          ...parsed,
+          workItemId: parsed.workItemId ?? item.id,
+          relevantAreas: parsed.relevantAreas ?? [],
+          acceptanceCriteria: parsed.acceptanceCriteria,
+          requiredTests: parsed.requiredTests ?? [],
+          nonGoals: parsed.nonGoals ?? [],
+          constraints: parsed.constraints ?? [],
+          openQuestions: parsed.openQuestions ?? [],
+          description: parsed.description,
+        };
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  const sections = parseTicketSections(trimmed);
+  if (
+    !sections.goal &&
+    !sections["acceptance criteria"] &&
+    !sections["relevant repository area"] &&
+    !sections["expected behavior"]
+  ) {
+    return undefined;
+  }
+  return proposeEnrichment({ ...item, description: trimmed });
+}
+
+export async function loadAgentProposal(
+  cwd: string,
+  item: WorkItem,
+): Promise<EnrichmentProposal | undefined> {
+  const jsonPath = join(cwd, ".dex", "ticket-proposal.json");
+  const mdPath = join(cwd, ".dex", "ticket-proposal.md");
+  try {
+    return parseProposalFromText(await readFile(jsonPath, "utf8"), item);
+  } catch {
+    // fall through to markdown
+  }
+  try {
+    return parseProposalFromText(await readFile(mdPath, "utf8"), item);
+  } catch {
+    return undefined;
+  }
 }
 
 export function verifyAcceptance(input: {
@@ -142,12 +212,20 @@ export function verifyAcceptance(input: {
         reason: "Covered by implementation evidence and passing local tests.",
       };
     }
-    if (covered || input.testsPassed) {
+    if (covered) {
       return {
         id: `ac-${index + 1}`,
         criterion,
         state: "warn" as const,
-        reason: "Partially evidenced. Confirm this still matches the implementation.",
+        reason: "Implementation evidence matches, but local tests have not passed yet.",
+      };
+    }
+    if (input.testsPassed) {
+      return {
+        id: `ac-${index + 1}`,
+        criterion,
+        state: "warn" as const,
+        reason: "Tests passed, but this criterion is not evidenced in the PR or implementation.",
       };
     }
     return {
@@ -159,7 +237,7 @@ export function verifyAcceptance(input: {
   });
 }
 
-function formatProposal(input: Omit<EnrichmentProposal, "workItemId" | "description">) {
+export function formatProposal(input: Omit<EnrichmentProposal, "workItemId" | "description">) {
   return [
     "Goal",
     input.goal,
@@ -189,6 +267,20 @@ function formatProposal(input: Omit<EnrichmentProposal, "workItemId" | "descript
     ...(input.openQuestions.length ? input.openQuestions.map((line) => `- ${line}`) : ["- none"]),
     "",
   ].join("\n");
+}
+
+function sectionKey(heading: string): string | undefined {
+  const normalized = heading.toLowerCase().replace(/:$/, "").trim();
+  if (!SECTION.test(normalized)) return undefined;
+  return SECTION_KEY[normalized] ?? normalized;
+}
+
+function extractListItems(text: string) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line))
+    .map((line) => line.replace(/^[-*]\s+/, "").replace(/^\d+\.\s+/, ""));
 }
 
 function first(lines?: string[]) {
