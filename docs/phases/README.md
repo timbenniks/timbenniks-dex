@@ -1,5 +1,7 @@
 # Dex phases
 
+Onboarding and product docs live in **[guides](../guides/getting-started.md)** (index: [docs/README.md](../README.md)). This page is the implementation history.
+
 Build incrementally. The first milestone is the vertical slice:
 
 ```text
