@@ -238,7 +238,7 @@ class DexTui {
       return;
     }
     if (name === "j" || name === "down") {
-      this.selected = Math.min(this.selected + 1, Math.max(0, this.rows().length - 1));
+      this.selected = Math.min(this.selected + 1, Math.max(0, this.listLength() - 1));
       this.draw();
       return;
     }
@@ -339,6 +339,11 @@ class DexTui {
     if (this.screen === "tests")
       return this.snapshots.filter((snapshot) => snapshot.evidence.tests.length);
     return this.snapshots;
+  }
+
+  private listLength() {
+    if (this.screen === "history") return this.events.length;
+    return this.rows().length;
   }
 
   draw() {

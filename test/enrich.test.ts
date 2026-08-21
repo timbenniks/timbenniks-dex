@@ -1,7 +1,77 @@
 import { expect, test } from "bun:test";
 import { Dex } from "../src/dex";
-import { extractAcceptanceCriteria, proposeEnrichment } from "../src/enrich";
+import { extractAcceptanceCriteria, proposeEnrichment, verifyAcceptance } from "../src/enrich";
 import { createFixtureRepo } from "./helpers";
+
+test("verifyAcceptance scores implementation evidence, not ticket text", () => {
+  const item = {
+    id: "MCP-503",
+    provider: "demo",
+    title: "Audit log redaction",
+    description: `Acceptance criteria
+- Secrets are redacted from MCP audit logs
+- Existing log volume remains unchanged
+`,
+    status: "To Do",
+    statusGroup: "ready" as const,
+    labels: [],
+  };
+  const fromTicket = verifyAcceptance({ item, testsPassed: false });
+  expect(fromTicket.every((check) => check.state === "fail")).toBe(true);
+
+  const fromImpl = verifyAcceptance({
+    item,
+    testsPassed: true,
+    prBody: "Secrets are redacted from MCP audit logs.",
+    implementationText: "Existing log volume remains unchanged in src/logging.",
+  });
+  expect(fromImpl.every((check) => check.state === "pass")).toBe(true);
+});
+
+test("extractAcceptanceCriteria reads body bullets after prefix stripping", () => {
+  expect(
+    extractAcceptanceCriteria({
+      id: "MCP-491",
+      provider: "demo",
+      title: "OAuth errors",
+      description: `Surface OAuth error states.
+
+- Invalid tokens return a structured error
+- Refresh failures stay backwards compatible
+`,
+      status: "In Progress",
+      statusGroup: "active",
+      labels: [],
+    }),
+  ).toEqual([
+    "Invalid tokens return a structured error",
+    "Refresh failures stay backwards compatible",
+  ]);
+});
+
+test("applied enrichment headings round-trip relevant areas", () => {
+  const first = proposeEnrichment({
+    id: "MCP-503",
+    provider: "demo",
+    title: "Audit log redaction",
+    description: "Redact secrets from MCP audit logs.",
+    status: "To Do",
+    statusGroup: "ready",
+    labels: [],
+  });
+  expect(first.description).toContain("Relevant repository areas");
+  const second = proposeEnrichment({
+    id: "MCP-503",
+    provider: "demo",
+    title: "Audit log redaction",
+    description: first.description,
+    status: "To Do",
+    statusGroup: "ready",
+    labels: [],
+  });
+  expect(second.relevantAreas).toEqual(first.relevantAreas);
+  expect(second.technicalContext).not.toContain("src/logging");
+});
 
 test("enrichment fills missing acceptance criteria", () => {
   const proposal = proposeEnrichment({
@@ -56,6 +126,65 @@ test("approve moves a green PR into READY_TO_MERGE", async () => {
     const approved = await dex.approve("MCP-469");
     expect(approved.evidence.humanApproved).toBe(true);
     expect(approved.state).toBe("READY_TO_MERGE");
+  } finally {
+    dex.close();
+  }
+});
+
+test("acceptance uses the latest test run per name", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
+    const projectId = project.config.project.id;
+    dex.db.insertTestRun({
+      id: "run-old",
+      projectId,
+      workItemId: "MCP-482",
+      name: "unit",
+      command: "npm test",
+      status: "failed",
+      startedAt: "2026-01-01T00:00:00.000Z",
+    });
+    dex.db.insertTestRun({
+      id: "run-new",
+      projectId,
+      workItemId: "MCP-482",
+      name: "unit",
+      command: "npm test",
+      status: "passed",
+      startedAt: "2026-01-02T00:00:00.000Z",
+    });
+    const snapshot = await dex.task("MCP-482");
+    expect(snapshot.evidence.acceptance?.some((check) => check.state === "fail")).toBe(false);
+  } finally {
+    dex.close();
+  }
+});
+
+test("re-running review resolves prior acceptance findings", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    await dex.init({ demo: true, name: "MCP Profile Hub" });
+    await dex.review("MCP-503", { runtime: "stub" });
+    const missing = await dex.task("MCP-503");
+    expect(
+      missing.evidence.findings.some(
+        (finding) =>
+          finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
+      ),
+    ).toBe(true);
+
+    await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
+    await dex.review("MCP-503", { runtime: "stub" });
+    const after = await dex.task("MCP-503");
+    expect(
+      after.evidence.findings.some(
+        (finding) =>
+          finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
+      ),
+    ).toBe(false);
   } finally {
     dex.close();
   }

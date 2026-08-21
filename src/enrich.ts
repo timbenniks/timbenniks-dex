@@ -15,7 +15,7 @@ export type EnrichmentProposal = {
 };
 
 const SECTION =
-  /^(goal|objective|expected behavior|technical context|relevant repository area|acceptance criteria|required tests?|non-goals?|constraints?|open questions?)\s*:?\s*$/i;
+  /^(goal|objective|expected behavior|technical context|relevant repository areas?|acceptance criteria|required tests?|non-goals?|constraints?|open questions?)\s*:?\s*$/i;
 
 export function parseTicketSections(description = "") {
   const sections: Record<string, string[]> = {};
@@ -25,6 +25,7 @@ export function parseTicketSections(description = "") {
     const heading = line.replace(/^#+\s*/, "").replace(/^\*\*|\*\*$/g, "");
     if (SECTION.test(heading)) {
       current = heading.toLowerCase().replace(/:$/, "");
+      if (current === "relevant repository areas") current = "relevant repository area";
       sections[current] ??= [];
       continue;
     }
@@ -37,10 +38,13 @@ export function parseTicketSections(description = "") {
 
 export function extractAcceptanceCriteria(item: WorkItem): string[] {
   const sections = parseTicketSections(item.description);
-  const fromSection =
-    sections["acceptance criteria"] ??
-    sections.body?.filter((line) => line.startsWith("- ") || /^\d+\./.test(line));
-  const unique = [...new Set((fromSection ?? []).filter((line) => line.length > 8))];
+  const fromSection = sections["acceptance criteria"];
+  const fromBody = (item.description ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("- ") || line.startsWith("* ") || /^\d+\./.test(line))
+    .map((line) => line.replace(/^[-*]\s+/, "").replace(/^\d+\.\s+/, ""));
+  const unique = [...new Set((fromSection ?? fromBody).filter((line) => line.length > 8))];
   return unique.slice(0, 12);
 }
 
@@ -122,8 +126,7 @@ export function verifyAcceptance(input: {
     ];
   }
 
-  const haystack =
-    `${input.item.title}\n${input.item.description ?? ""}\n${input.prBody ?? ""}\n${input.implementationText ?? ""}`.toLowerCase();
+  const haystack = `${input.prBody ?? ""}\n${input.implementationText ?? ""}`.toLowerCase();
   return criteria.map((criterion, index) => {
     const tokens = criterion
       .toLowerCase()
@@ -136,7 +139,7 @@ export function verifyAcceptance(input: {
         id: `ac-${index + 1}`,
         criterion,
         state: "pass" as const,
-        reason: "Covered by the ticket, implementation evidence, and passing local tests.",
+        reason: "Covered by implementation evidence and passing local tests.",
       };
     }
     if (covered || input.testsPassed) {

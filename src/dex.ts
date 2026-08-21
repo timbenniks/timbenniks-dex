@@ -35,6 +35,7 @@ import type {
   AgentRole,
   AgentSession,
   DexEvent,
+  PullRequest,
   Recommendation,
   RuntimeKind,
   TaskSnapshot,
@@ -337,9 +338,11 @@ export class Dex {
         ?.approved,
     );
     const evidenceTests = this.db.listTestRuns(loaded.config.project.id, item.id);
-    const latestTests = Object.values(
-      Object.fromEntries(evidenceTests.map((run) => [run.name, run])),
-    );
+    const latestByName: Record<string, (typeof evidenceTests)[number]> = {};
+    for (const run of evidenceTests) {
+      latestByName[run.name] ??= run;
+    }
+    const latestTests = Object.values(latestByName);
     const testsPassed =
       latestTests.length > 0 && latestTests.every((run) => run.status === "passed");
     const evidence = {
@@ -352,7 +355,7 @@ export class Dex {
       findings: this.db.listFindings(loaded.config.project.id, item.id),
       acceptance: verifyAcceptance({
         item,
-        implementationText: pr?.body,
+        implementationText: implementationEvidence(pr),
         testsPassed,
         prBody: pr?.body,
       }),
@@ -528,6 +531,7 @@ export class Dex {
       summary: `Review started for ${item.id}`,
     });
     const reviewed = await this.task(item.id, project);
+    this.db.resolveOpenFindings(project.config.project.id, item.id, "Acceptance:");
     for (const check of reviewed.evidence.acceptance ?? []) {
       this.db.insertFinding(project.config.project.id, item.id, reviewed.evidence.pr?.number, {
         id: id(),
@@ -876,6 +880,17 @@ function envYes() {
 
 function guessName(root: string) {
   return root.split("/").filter(Boolean).pop() ?? "project";
+}
+
+function implementationEvidence(pr?: PullRequest) {
+  if (!pr) return "";
+  return [
+    pr.title,
+    pr.headRef,
+    ...pr.checks.flatMap((check) => [check.name, check.description ?? ""]),
+    ...pr.reviews.map((review) => review.body ?? ""),
+    ...pr.conversations.flatMap((item) => [item.file ?? "", item.body]),
+  ].join("\n");
 }
 
 function approvalKey(projectId: string, taskId: string) {
