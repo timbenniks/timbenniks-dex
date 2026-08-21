@@ -1,8 +1,30 @@
 import { expect, test } from "bun:test";
 import { Dex } from "../src/dex";
-import { parseUnifiedDiff } from "../src/diff";
+import { diffLineIndex, formatDiff, parseUnifiedDiff, splitDiffFiles } from "../src/diff";
 import { createFixtureRepo } from "./helpers";
 
+test("splitDiffFiles and finding jump stay bound to a file line", () => {
+  const raw = `diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,3 +1,4 @@
+ keep
+-old
++new
++also
+diff --git a/src/b.ts b/src/b.ts
+--- a/src/b.ts
++++ b/src/b.ts
+@@ -10,1 +10,2 @@
+ context
++added
+`;
+  const files = splitDiffFiles(raw);
+  expect(files.map((file) => file.path)).toEqual(["src/a.ts", "src/b.ts"]);
+  expect(diffLineIndex(raw, "src/a.ts", 2)).toBeGreaterThan(0);
+  expect(formatDiff(raw, 50, diffLineIndex(raw, "src/a.ts", 2))).toContain("▶");
+  expect(parseUnifiedDiff(files[1]!.raw).some((line) => line.kind === "add")).toBe(true);
+});
 test("parseUnifiedDiff assigns line numbers to additions and deletions", () => {
   const parsed = parseUnifiedDiff(`diff --git a/src/a.ts b/src/a.ts
 --- a/src/a.ts

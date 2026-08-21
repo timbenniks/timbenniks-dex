@@ -350,6 +350,5 @@ async function stampPrHead(git: GitCli, host: GitHostProvider, workItemId: strin
   );
   if (pr) {
     pr.headSha = sha;
-    pr.files = [`dex-${workItemId.toLowerCase()}.md`];
   }
 }
