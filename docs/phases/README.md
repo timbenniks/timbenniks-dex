@@ -1,0 +1,46 @@
+# Dex phases
+
+Build incrementally. The first milestone is the vertical slice:
+
+```text
+Jira task → worktree → Claude/stub session → tests → PR → CI/review → fix → human review
+```
+
+| Phase | Name | Status |
+| --- | --- | --- |
+| 0 | Foundation | done |
+| 1 | Config + storage | done |
+| 2 | Jira queue | done (live Jira + demo provider) |
+| 3 | Git + worktrees | done |
+| 4 | Native agent sessions | done (tmux/Claude + stub) |
+| 5 | GitHub + PR state | done (`gh` + demo) |
+| 6 | Tests + evidence | done |
+| 7 | Task state machine | done |
+| 8 | TUI cockpit | done (OpenTUI; text dashboard without TTY) |
+| 9 | Fix / review workflows | done (basic) |
+| 10 | Polish | in progress (personality, empty states, doctor) |
+
+## Definition of done for this milestone
+
+A developer can run `dex init --demo` and then:
+
+1. see Jira-shaped tasks
+2. start a ready task
+3. get an isolated worktree and branch
+4. run a stub or native agent
+5. run local tests and keep evidence
+6. see the PR Dex discovered
+7. notice failing CI / review comments
+8. run fix
+9. see **human review** once automated gates are green
+
+ACP, change-stack review, ticket enrichment mutations, and extra agent adapters are v1 — not required for this slice.
+
+## Checklist (run at the end of each phase)
+
+- [x] DRY module boundaries (`WorkProvider`, `GitHostProvider`, `AgentRuntime`)
+- [x] Concise CLI output with what/why/next on errors
+- [x] SQLite migrations from day one
+- [x] No secrets in YAML
+- [x] State derived from evidence, not a manual field
+- [x] Vertical workflow covered by tests

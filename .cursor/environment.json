@@ -1,4 +1,4 @@
 {
-  "name": "timbenniks-dex",
-  "install": "npm ci"
+  "name": "dex",
+  "install": "command -v bun >/dev/null 2>&1 || (curl -fsSL https://bun.sh/install | bash); export PATH=\"$HOME/.bun/bin:$PATH\"; bun install"
 }

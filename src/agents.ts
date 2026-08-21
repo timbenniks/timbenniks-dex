@@ -1,0 +1,243 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { LoadedProject } from "./config";
+import { type DexDb, id, now } from "./db";
+import type { DemoGithubProvider } from "./demo";
+import { DexError } from "./errors";
+import { GitCli } from "./git";
+import { runCommand, which } from "./process";
+import type { GitHostProvider } from "./providers";
+import type { AgentRole, AgentRunInput, AgentSession, RuntimeKind } from "./types";
+
+export interface AgentRuntime {
+  start(input: AgentRunInput): Promise<AgentSession>;
+  send(sessionId: string, message: string): Promise<void>;
+  stop(sessionId: string): Promise<void>;
+  attach(sessionId: string): Promise<void>;
+}
+
+export class AgentRuntimeRegistry {
+  constructor(
+    private readonly db: DexDb,
+    private readonly gitHost: GitHostProvider,
+  ) {}
+
+  runtime(kind: RuntimeKind): AgentRuntime {
+    if (kind === "stub") return new StubAgentRuntime(this.db, this.gitHost);
+    if (kind === "terminal") return new TerminalAgentRuntime(this.db);
+    throw new DexError(`Runtime "${kind}" is not implemented in v0.`, {
+      code: "RUNTIME_UNSUPPORTED",
+      hint: "v0 supports terminal (Claude CLI / tmux) and stub. ACP lands in v1.",
+    });
+  }
+}
+
+export class StubAgentRuntime implements AgentRuntime {
+  constructor(
+    private readonly db: DexDb,
+    private readonly gitHost: GitHostProvider,
+  ) {}
+
+  async start(input: AgentRunInput): Promise<AgentSession> {
+    const session: AgentSession = {
+      id: id(),
+      projectId: input.projectId,
+      workItemId: input.workItemId,
+      runtime: "stub",
+      agent: input.agent,
+      role: input.role,
+      status: "running",
+      startedAt: now(),
+      metadata: { prompt: input.prompt.slice(0, 500) },
+    };
+    this.db.insertAgentRun(session);
+
+    await mkdir(join(input.worktreePath, ".dex"), { recursive: true });
+    await writeFile(join(input.worktreePath, ".dex", `${input.role}.md`), input.prompt, "utf8");
+    if (input.role === "implementation" || input.role === "fix") {
+      await writeFile(
+        join(input.worktreePath, `dex-${input.workItemId.toLowerCase()}.md`),
+        `# ${input.workItemId}\n\nImplemented by Dex stub agent.\n`,
+        "utf8",
+      );
+      const git = new GitCli(input.worktreePath);
+      await git.commitAll(`dex: ${input.role} ${input.workItemId}`, input.worktreePath);
+    }
+
+    if (input.role === "implementation") {
+      const existing = (await this.gitHost.listPullRequests()).find(
+        (pr) => pr.headRef === input.branch,
+      );
+      if (!existing) {
+        const pr = await this.gitHost.createPullRequest({
+          title: `${input.workItemId} implementation`,
+          body: `${input.prompt}\n\nCloses ${input.workItemId}`,
+          head: input.branch,
+          base: "main",
+          workItemId: input.workItemId,
+        });
+        session.metadata = { ...session.metadata, pr: pr.number };
+      }
+    }
+
+    if (input.role === "fix" && "resolveConversations" in this.gitHost) {
+      const demo = this.gitHost as DemoGithubProvider;
+      const prs = await demo.listPullRequests();
+      const pr = prs.find(
+        (item) =>
+          item.linkedWorkItemIds.includes(input.workItemId) || item.headRef === input.branch,
+      );
+      if (pr) {
+        demo.resolveConversations(pr.number);
+        demo.passChecks(pr.number);
+        session.metadata = { ...session.metadata, pr: pr.number };
+      }
+    }
+
+    if (input.role === "review") {
+      this.db.insertFinding(input.projectId, input.workItemId, undefined, {
+        id: id(),
+        severity: "low",
+        title: "Confirm error paths for invalid profiles",
+        explanation: "Stub review: verify malformed input is covered before merge.",
+        source: "dex-agent",
+        status: "open",
+        createdAt: now(),
+      });
+    }
+
+    session.status = "completed";
+    session.completedAt = now();
+    this.db.updateAgentRun(session);
+    return session;
+  }
+
+  async send(_sessionId: string, _message: string) {}
+
+  async stop(sessionId: string) {
+    this.db.sqlite.run("UPDATE agent_runs SET status = 'stopped', completed_at = ? WHERE id = ?", [
+      now(),
+      sessionId,
+    ]);
+  }
+
+  async attach(_sessionId: string) {}
+}
+
+export class TerminalAgentRuntime implements AgentRuntime {
+  constructor(private readonly db: DexDb) {}
+
+  async start(input: AgentRunInput): Promise<AgentSession> {
+    const command = input.command || input.agent || "claude";
+    const resolved = await which(command);
+    if (!resolved) {
+      throw new DexError(`Agent command "${command}" is not installed.`, {
+        code: "AGENT_MISSING",
+        hint: `Install ${command} and ensure it is on PATH, or set agents.${input.role}.command in project.yaml.`,
+      });
+    }
+
+    await mkdir(join(input.worktreePath, ".dex"), { recursive: true });
+    await writeFile(join(input.worktreePath, ".dex", "brief.md"), input.prompt, "utf8");
+
+    const tmuxName = `dex:${input.projectId}:${input.workItemId}`.replace(/[^A-Za-z0-9:_-]/g, "-");
+    const tmux = await which("tmux");
+    let pid: number | undefined;
+
+    if (tmux) {
+      await runCommand("tmux", ["has-session", "-t", tmuxName], { reject: false });
+      await runCommand("tmux", ["kill-session", "-t", tmuxName], { reject: false });
+      await runCommand("tmux", [
+        "new-session",
+        "-d",
+        "-s",
+        tmuxName,
+        "-c",
+        input.worktreePath,
+        `${command} -- ${quote(input.prompt.slice(0, 2000))}`,
+      ]);
+    } else if (process.stdout.isTTY) {
+      const child = Bun.spawn([command], {
+        cwd: input.worktreePath,
+        stdin: "inherit",
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      pid = child.pid;
+    } else {
+      throw new DexError("No tmux and no TTY available to launch the native agent.", {
+        code: "TERMINAL_UNAVAILABLE",
+        hint: "Install tmux or run Dex from a real terminal.",
+      });
+    }
+
+    const session: AgentSession = {
+      id: id(),
+      projectId: input.projectId,
+      workItemId: input.workItemId,
+      runtime: "terminal",
+      agent: input.agent,
+      role: input.role,
+      status: "running",
+      tmuxSession: tmux ? tmuxName : undefined,
+      pid,
+      startedAt: now(),
+      metadata: { command },
+    };
+    this.db.insertAgentRun(session);
+    return session;
+  }
+
+  async send(_sessionId: string, _message: string) {}
+
+  async stop(sessionId: string) {
+    const row = this.db.sqlite
+      .query<{ tmux_session: string | null; pid: number | null }, [string]>(
+        "SELECT tmux_session, pid FROM agent_runs WHERE id = ?",
+      )
+      .get(sessionId);
+    if (row?.tmux_session) {
+      await runCommand("tmux", ["kill-session", "-t", row.tmux_session], { reject: false });
+    }
+    if (row?.pid) {
+      try {
+        process.kill(row.pid, "SIGTERM");
+      } catch {
+        // already gone
+      }
+    }
+    this.db.sqlite.run("UPDATE agent_runs SET status = 'stopped', completed_at = ? WHERE id = ?", [
+      now(),
+      sessionId,
+    ]);
+  }
+
+  async attach(sessionId: string) {
+    const row = this.db.sqlite
+      .query<{ tmux_session: string | null }, [string]>(
+        "SELECT tmux_session FROM agent_runs WHERE id = ?",
+      )
+      .get(sessionId);
+    if (!row?.tmux_session) {
+      throw new DexError("This session has no tmux target to attach.", {
+        code: "SESSION_NO_TTY",
+        hint: "Relaunch with tmux available, or open the worktree and run the agent CLI there.",
+      });
+    }
+    await runCommand("tmux", ["attach-session", "-t", row.tmux_session], { reject: false });
+  }
+}
+
+export function resolveRuntime(
+  project: LoadedProject,
+  role: AgentRole,
+  override?: RuntimeKind,
+): RuntimeKind {
+  if (override) return override;
+  const configured = project.config.agents[role];
+  return configured?.runtime ?? project.config.agents.implementation.runtime;
+}
+
+function quote(value: string) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
