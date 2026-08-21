@@ -5,10 +5,11 @@ import {
   DiffRenderable,
   type KeyEvent,
   ScrollBoxRenderable,
+  type SyntaxStyle,
   TextRenderable,
 } from "@opentui/core";
 import type { Dex } from "./dex";
-import { type DiffFile, filetypeFromPath, splitDiffFiles } from "./diff";
+import { type DiffFile, splitDiffFiles } from "./diff";
 import { greeting } from "./personality";
 import {
   agentDetail,
@@ -19,6 +20,7 @@ import {
   workDetail,
 } from "./screens";
 import { stateLabel } from "./state";
+import { createDiffSyntaxStyle, filetypeFromPath } from "./syntax";
 import type { DexEvent, TaskSnapshot } from "./types";
 import { VERSION } from "./version";
 
@@ -119,6 +121,7 @@ export async function launchTui(dex: Dex) {
   await new Promise<void>((resolve) => {
     renderer.once("destroy", () => {
       renderer.keyInput.off("keypress", onKey);
+      app.dispose();
       resolve();
     });
   });
@@ -149,6 +152,7 @@ class DexTui {
   private diffFileIndex = 0;
   private findingIndex = 0;
   private theme: typeof THEME;
+  private syntaxStyle?: SyntaxStyle;
 
   constructor(
     private readonly dex: Dex,
@@ -156,6 +160,11 @@ class DexTui {
     theme = THEME,
   ) {
     this.theme = theme;
+    try {
+      this.syntaxStyle = createDiffSyntaxStyle(theme);
+    } catch {
+      this.syntaxStyle = undefined;
+    }
     this.root = new BoxRenderable(renderer, {
       id: "root",
       width: "100%",
@@ -553,6 +562,7 @@ class DexTui {
         showLineNumbers: true,
         view: "unified",
         filetype: filetypeFromPath(file?.path ?? ""),
+        syntaxStyle: this.syntaxStyle,
         addedBg: "#1f3a2a",
         removedBg: "#3a1f28",
         flexGrow: 1,
@@ -598,6 +608,16 @@ class DexTui {
     this.diffView = undefined;
     this.diffScroll = undefined;
     this.detail.visible = true;
+  }
+
+  dispose() {
+    this.unmountDiff();
+    try {
+      this.syntaxStyle?.destroy();
+    } catch {
+      // native style already gone
+    }
+    this.syntaxStyle = undefined;
   }
 
   draw() {

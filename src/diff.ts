@@ -110,15 +110,6 @@ export function formatDiff(raw: string, maxLines = 200, highlightIndex?: number)
     .join("\n");
 }
 
-export function filetypeFromPath(path: string) {
-  if (/\.tsx?$/.test(path)) return "typescript";
-  if (/\.jsx?$/.test(path)) return "javascript";
-  if (/\.md$/.test(path)) return "markdown";
-  if (/\.json$/.test(path)) return "json";
-  if (/\.ya?ml$/.test(path)) return "yaml";
-  return undefined;
-}
-
 export function demoDiff(files: string[], title: string) {
   const chunks = files.map((file) => {
     return [

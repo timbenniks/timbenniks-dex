@@ -24,6 +24,7 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 13 | PR diff view | done (`dex diff`, numbered unified diff) |
 | 14 | TUI detail + OpenTUI diff | done (work/PR detail screens, DiffRenderable, finding jump) |
 | 15 | ACP JSON-RPC | done (initialize / session/new / session/prompt over stdio) |
+| 16 | Diff syntax highlighting | done (OpenTUI SyntaxStyle + tree-sitter filetypes) |
 
 ## Definition of done for this milestone
 
@@ -39,7 +40,7 @@ A developer can run `dex init --demo` and then:
 8. run fix
 9. see **human review** once automated gates are green
 
-ACP JSON-RPC (`initialize`, `session/new`, `session/prompt`), change-stack review, ticket enrichment mutations, extra agent adapters, and dedicated work/PR detail plus an OpenTUI diff view shipped in v1.
+ACP JSON-RPC (`initialize`, `session/new`, `session/prompt`), change-stack review, ticket enrichment mutations, extra agent adapters, dedicated work/PR detail, and an OpenTUI diff view with syntax highlighting shipped in v1.
 
 ## Checklist (run at the end of each phase)
 
