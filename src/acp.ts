@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { DexError } from "./errors";
 import { VERSION } from "./version";
 
@@ -278,15 +278,29 @@ type AcpSessionUpdate = {
   entries?: Array<{ content?: string; status?: string }>;
 };
 
+export function unlinkSocket(path: string) {
+  try {
+    unlinkSync(path);
+  } catch {
+    // missing or already removed
+  }
+}
+
 export async function waitForPath(path: string, timeoutMs = 8_000) {
   const started = Date.now();
+  let last: unknown;
   while (Date.now() - started < timeoutMs) {
-    if (existsSync(path)) return;
-    await Bun.sleep(40);
+    try {
+      await callAcpHost(path, "status", {}, 250);
+      return;
+    } catch (error) {
+      last = error;
+      await Bun.sleep(40);
+    }
   }
   throw new DexError("ACP host did not become ready.", {
     code: "ACP_HOST",
-    hint: "Check .dex/acp-host.log in the worktree.",
+    hint: last instanceof Error ? last.message : "Check .dex/acp-host.log in the worktree.",
   });
 }
 

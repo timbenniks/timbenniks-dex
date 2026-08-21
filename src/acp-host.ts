@@ -1,6 +1,11 @@
 #!/usr/bin/env bun
-import { existsSync, unlinkSync } from "node:fs";
-import { AcpClient, acpActivityLines, type JsonRpcMessage, lastAcpActivity } from "./acp";
+import {
+  AcpClient,
+  acpActivityLines,
+  type JsonRpcMessage,
+  lastAcpActivity,
+  unlinkSocket,
+} from "./acp";
 
 const argv = process.argv.slice(2);
 const dash = argv.indexOf("--");
@@ -27,7 +32,7 @@ if (!socketArg || !bin) {
 const socketPath = socketArg;
 const agentBin = bin;
 
-if (existsSync(socketPath)) unlinkSync(socketPath);
+unlinkSocket(socketPath);
 
 const client = AcpClient.spawn(agentBin, agentArgs, cwd, { autoAllow, timeoutMs: 20_000 });
 let lastStopReason: string | undefined;
@@ -82,6 +87,12 @@ async function handle(message: JsonRpcMessage) {
 
 let server: ReturnType<typeof Bun.listen> | undefined;
 const buffers = new WeakMap<object, string>();
+let rpcQueue: Promise<void> = Promise.resolve();
+
+function enqueueRpc(task: () => Promise<void>) {
+  rpcQueue = rpcQueue.then(task, task);
+  return rpcQueue;
+}
 
 async function shutdown() {
   try {
@@ -94,11 +105,7 @@ async function shutdown() {
   } catch {
     // already stopped
   }
-  try {
-    if (existsSync(socketPath)) unlinkSync(socketPath);
-  } catch {
-    // ignore
-  }
+  unlinkSocket(socketPath);
   process.exit(0);
 }
 
@@ -124,7 +131,7 @@ server = Bun.listen({
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) continue;
-        void (async () => {
+        void enqueueRpc(async () => {
           let message: JsonRpcMessage;
           try {
             message = JSON.parse(trimmed) as JsonRpcMessage;
@@ -146,7 +153,7 @@ server = Bun.listen({
               })}\n`,
             );
           }
-        })();
+        });
       }
     },
     error() {

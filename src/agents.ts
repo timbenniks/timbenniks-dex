@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { acpHostPath, callAcpHost, waitForPath } from "./acp";
+import { acpHostPath, callAcpHost, unlinkSocket, waitForPath } from "./acp";
 import { markdownSection } from "./brief";
 import type { LoadedProject } from "./config";
 import { type DexDb, id, now } from "./db";
@@ -142,7 +142,9 @@ export class StubAgentRuntime implements AgentRuntime {
     return session;
   }
 
-  async send(_sessionId: string, _message: string) {}
+  async send(_sessionId: string, _message: string) {
+    sendUnsupported("stub");
+  }
 
   async stop(sessionId: string) {
     this.db.sqlite.run("UPDATE agent_runs SET status = 'stopped', completed_at = ? WHERE id = ?", [
@@ -218,7 +220,9 @@ export class TerminalAgentRuntime implements AgentRuntime {
     return session;
   }
 
-  async send(_sessionId: string, _message: string) {}
+  async send(_sessionId: string, _message: string) {
+    sendUnsupported("terminal");
+  }
 
   async stop(sessionId: string) {
     const row = this.db.sqlite
@@ -329,6 +333,7 @@ export class AcpAgentRuntime implements AgentRuntime {
     const transcript = join(input.worktreePath, ".dex", "acp.json");
     const hostLog = join(input.worktreePath, ".dex", "acp-host.log");
     const autoAllow = Boolean(input.yes);
+    unlinkSocket(socket);
     const host = Bun.spawn(
       [
         process.execPath,
@@ -455,6 +460,13 @@ type HostPromptResult = {
   lastActivity?: string;
   activities?: string[];
 };
+
+export function sendUnsupported(runtime: RuntimeKind): never {
+  throw new DexError(`Follow-up prompts are not supported for ${runtime} sessions.`, {
+    code: "SEND_UNSUPPORTED",
+    hint: 'Start with `--runtime acp`, then `dex send <task> "follow up"`.',
+  });
+}
 
 function socketOf(session: AgentSession) {
   const socket = session.metadata?.socket;
