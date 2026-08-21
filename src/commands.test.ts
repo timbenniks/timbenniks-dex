@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,5 +45,12 @@ describe("orchestration commands", () => {
     addRun("first", "planner");
     addRun("second", "tester");
     expect(listRuns().map((r) => r.title)).toEqual(["first", "second"]);
+  });
+
+  it("refuses to overwrite a corrupt store", () => {
+    const path = join(process.env.DEX_HOME!, "store.json");
+    writeFileSync(path, "{not-json", "utf8");
+    expect(() => addRun("keep me", "coder")).toThrow(/Corrupt store/);
+    expect(readFileSync(path, "utf8")).toBe("{not-json");
   });
 });

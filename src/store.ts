@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -34,16 +40,21 @@ export class Store {
     if (!existsSync(this.path)) {
       return structuredClone(EMPTY);
     }
+    let parsed: StoreData;
     try {
-      const parsed = JSON.parse(readFileSync(this.path, "utf8")) as StoreData;
-      return { version: parsed.version ?? 1, runs: parsed.runs ?? [] };
-    } catch {
-      return structuredClone(EMPTY);
+      parsed = JSON.parse(readFileSync(this.path, "utf8")) as StoreData;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Corrupt store at ${this.path}: ${detail}`);
     }
+    return { version: parsed.version ?? 1, runs: parsed.runs ?? [] };
   }
 
   write(data: StoreData): void {
     mkdirSync(dirname(this.path), { recursive: true });
-    writeFileSync(this.path, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+    const payload = `${JSON.stringify(data, null, 2)}\n`;
+    const tmp = `${this.path}.${process.pid}.tmp`;
+    writeFileSync(tmp, payload, "utf8");
+    renameSync(tmp, this.path);
   }
 }
