@@ -188,6 +188,12 @@ export class DemoGithubProvider implements GitHostProvider {
     return found;
   }
 
+  async diffPullRequest(number: number) {
+    const found = await this.getPullRequest(number);
+    const { demoDiff } = await import("./diff");
+    return demoDiff(found.files?.length ? found.files : ["src/profile/discovery.ts"], found.title);
+  }
+
   failCheck(pr: number, name: string, description: string) {
     const found = this.prs.find((item) => item.number === pr);
     if (!found) return;

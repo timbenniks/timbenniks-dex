@@ -89,6 +89,7 @@ Override the home directory with `DEX_HOME` (used by tests and CI).
 | `dex next` | Highest-value next action |
 | `dex test [task]` | Configured local validation |
 | `dex prs` / `dex pr [n]` | GitHub PR state |
+| `dex diff [target]` | PR diff with line numbers |
 | `dex review [target]` | Review agent + acceptance checks |
 | `dex fix [target]` | Fix CI / comments / tests |
 | `dex approve [task]` | Record human approval |

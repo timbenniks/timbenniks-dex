@@ -686,6 +686,32 @@ export class Dex {
     return { project, pr, stack };
   }
 
+  async diff(target?: string) {
+    const project = await this.resolveProject();
+    let snapshot: TaskSnapshot | undefined;
+    if (target) {
+      snapshot = await this.task(await this.resolveTarget(project, target), project);
+    } else {
+      const inferred =
+        (await this.next()).recommendation.taskId ?? (await this.inferTaskFromCwd(project));
+      if (inferred) snapshot = await this.task(inferred, project);
+    }
+    if (!snapshot?.evidence.pr) {
+      throw new DexError("No pull request to diff.", {
+        code: "DIFF_NO_PR",
+        hint: "Pass a task id or PR number.",
+      });
+    }
+    const host = await this.gitHost(project);
+    const raw = await host.diffPullRequest(snapshot.evidence.pr.number);
+    return {
+      project,
+      pr: snapshot.evidence.pr,
+      raw,
+      stack: snapshot.evidence.changeStack,
+    };
+  }
+
   async prepare(taskId: string) {
     const snapshot = await this.task(taskId);
     return snapshot.evidence.readiness!;
