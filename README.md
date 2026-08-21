@@ -78,7 +78,7 @@ Override the home directory with `DEX_HOME` (used by tests and CI).
 
 | Command | Purpose |
 | --- | --- |
-| `dex` | TUI cockpit (text dashboard if no TTY). Enter opens work/PR detail; `d` opens the OpenTUI diff with syntax highlighting; `n`/`p` jump findings |
+| `dex` | TUI cockpit (text dashboard if no TTY). Enter detail · `d` diff · `a` attach · `x` stop · `o` open PR/ticket/worktree · `/` palette (`send` for ACP follow-ups) · `n`/`p` findings |
 | `dex init` | Write project config |
 | `dex doctor` | Tooling and integration checks |
 | `dex tasks` | Jira / demo work queue |
