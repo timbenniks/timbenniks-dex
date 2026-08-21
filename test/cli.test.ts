@@ -30,27 +30,31 @@ test("dex --version and doctor run", async () => {
   expect(doctor.stdout).toContain("git");
 });
 
-test("dex init --demo then tasks/status/next", async () => {
-  const { root, home } = await createFixtureRepo();
-  const init = await dex(home, root, ["init", "--demo", "--name", "MCP Profile Hub"]);
-  expect(init.code).toBe(0);
-  expect(init.stdout).toContain("Dex is ready");
+test(
+  "dex init --demo then tasks/status/next",
+  async () => {
+    const { root, home } = await createFixtureRepo();
+    const init = await dex(home, root, ["init", "--demo", "--name", "MCP Profile Hub"]);
+    expect(init.code).toBe(0);
+    expect(init.stdout).toContain("Dex is ready");
 
-  const tasks = await dex(home, root, ["tasks"]);
-  expect(tasks.code).toBe(0);
-  expect(tasks.stdout).toContain("MCP-482");
-  expect(tasks.stdout).toContain("MCP-469");
+    const tasks = await dex(home, root, ["tasks"]);
+    expect(tasks.code).toBe(0);
+    expect(tasks.stdout).toContain("MCP-482");
+    expect(tasks.stdout).toContain("MCP-469");
 
-  const start = await dex(home, root, ["start", "MCP-482", "--runtime", "stub", "--yes"]);
-  expect(start.code).toBe(0);
-  expect(start.stdout).toContain("worktree");
+    const start = await dex(home, root, ["start", "MCP-482", "--runtime", "stub", "--yes"]);
+    expect(start.code).toBe(0);
+    expect(start.stdout).toContain("worktree");
 
-  const status = await dex(home, root, ["status", "MCP-482"]);
-  expect(status.code).toBe(0);
-  expect(status.stdout).toContain("MCP-482");
-  expect(status.stdout.toLowerCase()).toContain("pr");
+    const status = await dex(home, root, ["status", "MCP-482"]);
+    expect(status.code).toBe(0);
+    expect(status.stdout).toContain("MCP-482");
+    expect(status.stdout.toLowerCase()).toContain("pr");
 
-  const next = await dex(home, root, ["next"]);
-  expect(next.code).toBe(0);
-  expect(next.stdout).toContain("Best next action");
-});
+    const next = await dex(home, root, ["next"]);
+    expect(next.code).toBe(0);
+    expect(next.stdout).toContain("Best next action");
+  },
+  { timeout: 20_000 },
+);

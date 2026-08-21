@@ -65,6 +65,20 @@ export class GitCli {
     return result.stdout.trim() || undefined;
   }
 
+  async changedFiles(base = "main", cwd = this.cwd) {
+    const result = await runCommand("git", ["--no-pager", "diff", "--name-only", base, "HEAD"], {
+      cwd,
+      reject: false,
+      timeoutMs: 1500,
+      env: { ...process.env, GIT_PAGER: "cat", GIT_OPTIONAL_LOCKS: "0" },
+    });
+    if (result.exitCode !== 0) return [];
+    return result.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
   async detectDefaultBranch(cwd = this.cwd) {
     const symbolic = await runCommand("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], {
       cwd,
@@ -145,14 +159,17 @@ export class GitCli {
     await runCommand("git", ["add", "-A"], { cwd });
     const porcelain = await runCommand("git", ["status", "--porcelain"], { cwd });
     if (!porcelain.stdout.trim()) return false;
-    await runCommand("git", ["commit", "-m", message], {
+    await runCommand("git", ["-c", "commit.gpgsign=false", "commit", "-m", message], {
       cwd,
+      timeoutMs: 5000,
       env: {
         ...process.env,
         GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "Dex",
         GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "dex@local",
         GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "Dex",
         GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "dex@local",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_OPTIONAL_LOCKS: "0",
       },
     });
     return true;

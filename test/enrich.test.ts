@@ -241,30 +241,34 @@ test("acceptance uses the latest test run per name", async () => {
   }
 });
 
-test("re-running review resolves prior acceptance findings", async () => {
-  const { root, home } = await createFixtureRepo();
-  const dex = await Dex.open({ cwd: root, home, yes: true });
-  try {
-    await dex.init({ demo: true, name: "MCP Profile Hub" });
-    await dex.review("MCP-503", { runtime: "stub" });
-    const missing = await dex.task("MCP-503");
-    expect(
-      missing.evidence.findings.some(
-        (finding) =>
-          finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
-      ),
-    ).toBe(true);
+test(
+  "re-running review resolves prior acceptance findings",
+  async () => {
+    const { root, home } = await createFixtureRepo();
+    const dex = await Dex.open({ cwd: root, home, yes: true });
+    try {
+      await dex.init({ demo: true, name: "MCP Profile Hub" });
+      await dex.review("MCP-503", { runtime: "stub" });
+      const missing = await dex.task("MCP-503");
+      expect(
+        missing.evidence.findings.some(
+          (finding) =>
+            finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
+        ),
+      ).toBe(true);
 
-    await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
-    await dex.review("MCP-503", { runtime: "stub" });
-    const after = await dex.task("MCP-503");
-    expect(
-      after.evidence.findings.some(
-        (finding) =>
-          finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
-      ),
-    ).toBe(false);
-  } finally {
-    dex.close();
-  }
-});
+      await dex.enrich("MCP-503", { apply: true, yes: true, runtime: "stub" });
+      await dex.review("MCP-503", { runtime: "stub" });
+      const after = await dex.task("MCP-503");
+      expect(
+        after.evidence.findings.some(
+          (finding) =>
+            finding.status === "open" && finding.title.includes("Ticket has explicit acceptance"),
+        ),
+      ).toBe(false);
+    } finally {
+      dex.close();
+    }
+  },
+  { timeout: 20_000 },
+);

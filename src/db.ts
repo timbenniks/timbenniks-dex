@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type {
   AgentSession,
+  ChangeStack,
   DexEvent,
   ProjectRecord,
   PullRequest,
@@ -155,6 +156,16 @@ CREATE INDEX IF NOT EXISTS idx_work_items_project ON work_items(project_id);
 CREATE INDEX IF NOT EXISTS idx_events_project ON events(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_item ON agent_runs(work_item_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_test_runs_item ON test_runs(work_item_id, started_at);
+`,
+  `-- change stacks
+CREATE TABLE IF NOT EXISTS change_stacks (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  pr_number INTEGER NOT NULL,
+  data_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (project_id, pr_number)
+);
 `,
 ];
 
@@ -349,13 +360,14 @@ export class DexDb {
 
   updateAgentRun(session: AgentSession) {
     this.sqlite.run(
-      `UPDATE agent_runs SET status = ?, completed_at = ?, pid = ?, tmux_session = ?, metadata_json = ? WHERE id = ?`,
+      `UPDATE agent_runs SET status = ?, completed_at = ?, pid = ?, tmux_session = ?, metadata_json = ?, runtime = ? WHERE id = ?`,
       [
         session.status,
         session.completedAt ?? null,
         session.pid ?? null,
         session.tmuxSession ?? null,
         session.metadata ? JSON.stringify(session.metadata) : null,
+        session.runtime,
         session.id,
       ],
     );
@@ -423,6 +435,26 @@ export class DexDb {
       )
       .get(projectId, number);
     return row ? (JSON.parse(row.data_json) as PullRequest) : undefined;
+  }
+
+  upsertChangeStack(projectId: string, prNumber: number, stack: ChangeStack) {
+    this.sqlite.run(
+      `INSERT INTO change_stacks (id, project_id, pr_number, data_json, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, pr_number) DO UPDATE SET
+         data_json = excluded.data_json,
+         updated_at = excluded.updated_at`,
+      [`${projectId}:${prNumber}`, projectId, prNumber, JSON.stringify(stack), now()],
+    );
+  }
+
+  getChangeStack(projectId: string, prNumber: number) {
+    const row = this.sqlite
+      .query<{ data_json: string }, [string, number]>(
+        "SELECT data_json FROM change_stacks WHERE project_id = ? AND pr_number = ?",
+      )
+      .get(projectId, prNumber);
+    return row ? (JSON.parse(row.data_json) as ChangeStack) : undefined;
   }
 
   prForWorkItem(projectId: string, workItemId: string) {

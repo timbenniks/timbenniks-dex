@@ -104,6 +104,11 @@ export class GithubProvider implements GitHostProvider {
     return await this.getPullRequest(created.number);
   }
 
+  async mergePullRequest(number: number) {
+    await this.gh(["pr", "merge", String(number), ...this.repoArgs(), "--merge"]);
+    return await this.getPullRequest(number);
+  }
+
   private async hydrate(row: GhPr): Promise<PullRequest> {
     const checks = await this.getChecks(row.number);
     const conversations = await this.conversations(row.number);
@@ -131,7 +136,21 @@ export class GithubProvider implements GitHostProvider {
       conversations,
       linkedWorkItemIds: extractWorkItemIds(`${row.title}\n${row.body ?? ""}\n${row.headRefName}`),
       headSha: row.headRefOid,
+      files: await this.changedFiles(row.number),
     };
+  }
+
+  private async changedFiles(pr: number) {
+    const result = await runCommand(
+      "gh",
+      ["pr", "diff", String(pr), ...this.repoArgs(), "--name-only"],
+      { reject: false },
+    );
+    if (result.exitCode !== 0) return [];
+    return result.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
   }
 
   private async conversations(pr: number): Promise<ReviewConversation[]> {

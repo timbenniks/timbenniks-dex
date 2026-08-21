@@ -29,6 +29,7 @@ import { type DexPaths, resolvePaths } from "./paths";
 import { maybeJoke } from "./personality";
 import type { GitHostProvider, WorkProvider } from "./providers";
 import { assessReadiness } from "./readiness";
+import { buildChangeStack } from "./stack";
 import { deriveState, latestTestsByName, recommend } from "./state";
 import { TestRunner } from "./tests";
 import type {
@@ -350,6 +351,14 @@ export class Dex {
     const latestTests = latestTestsByName(evidenceTests);
     const testsPassed =
       latestTests.length > 0 && latestTests.every((run) => run.status === "passed");
+    const files = pr?.files ?? [];
+    const changeStack = files.length
+      ? buildChangeStack(files, pr?.number)
+      : pr
+        ? this.db.getChangeStack(loaded.config.project.id, pr.number)
+        : undefined;
+    if (changeStack && pr)
+      this.db.upsertChangeStack(loaded.config.project.id, pr.number, changeStack);
     const evidence = {
       workItem: item,
       readiness: assessReadiness(item),
@@ -364,6 +373,7 @@ export class Dex {
         testsPassed,
         prBody: pr?.body,
       }),
+      changeStack,
       humanApproved: Boolean(githubApproved || localApproved),
       humanReviewRequired: loaded.workflow.workflow.human_review_required,
     };
@@ -670,7 +680,10 @@ export class Dex {
     const host = await this.gitHost(project);
     const pr = await host.getPullRequest(number);
     this.db.upsertPullRequest(project.config.project.id, pr.linkedWorkItemIds[0], pr);
-    return { project, pr };
+    const stack = buildChangeStack(pr.files ?? [], pr.number);
+    if (stack.cohorts.length)
+      this.db.upsertChangeStack(project.config.project.id, pr.number, stack);
+    return { project, pr, stack };
   }
 
   async prepare(taskId: string) {
@@ -787,6 +800,52 @@ export class Dex {
       type: "task.transitioned",
       summary: `Human approval recorded for ${snapshot.evidence.workItem.id}`,
     });
+    return await this.task(taskId, project);
+  }
+
+  async merge(taskId: string, options: { yes?: boolean } = {}) {
+    const project = await this.resolveProject();
+    const snapshot = await this.task(taskId, project);
+    if (snapshot.state !== "READY_TO_MERGE") {
+      throw new DexError(`${snapshot.evidence.workItem.id} is not ready to merge.`, {
+        code: "MERGE_NOT_READY",
+        hint:
+          snapshot.state === "HUMAN_REVIEW"
+            ? `Run \`dex approve ${snapshot.evidence.workItem.id}\` first.`
+            : "Automated gates are still red, or there is no PR.",
+      });
+    }
+    const pr = snapshot.evidence.pr;
+    if (!pr) {
+      throw new DexError("No pull request to merge.", { code: "MERGE_NO_PR" });
+    }
+    const host = await this.gitHost(project);
+    void options;
+    const merged = await host.mergePullRequest(pr.number);
+    this.db.upsertPullRequest(project.config.project.id, snapshot.evidence.workItem.id, merged);
+    await this.emit({
+      projectId: project.config.project.id,
+      taskId: snapshot.evidence.workItem.id,
+      prNumber: pr.number,
+      type: "pr.merged",
+      summary: `Merged PR #${pr.number} for ${snapshot.evidence.workItem.id}`,
+    });
+    const doneStatus = project.workflow.workflow.transitions.on_merge.jira_status;
+    if (doneStatus) {
+      try {
+        await (await this.work(project)).transition(snapshot.evidence.workItem.id, doneStatus);
+        const updated = await (await this.work(project)).getWorkItem(snapshot.evidence.workItem.id);
+        this.db.upsertWorkItem(project.config.project.id, updated);
+        await this.emit({
+          projectId: project.config.project.id,
+          taskId: snapshot.evidence.workItem.id,
+          type: "task.transitioned",
+          summary: `Jira → ${doneStatus}`,
+        });
+      } catch (error) {
+        await this.log.warn("jira close skipped", { error: String(error) });
+      }
+    }
     return await this.task(taskId, project);
   }
 

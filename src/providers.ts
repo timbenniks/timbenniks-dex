@@ -23,6 +23,7 @@ export interface GitHostProvider {
     base: string;
     workItemId?: string;
   }): Promise<import("./types").PullRequest>;
+  mergePullRequest(number: number): Promise<import("./types").PullRequest>;
 }
 
 export type PermissionDecision = "allow" | "deny" | "ask";

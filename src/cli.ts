@@ -326,8 +326,8 @@ const pr = defineCommand({
         return;
       }
       const result = await dex.pr(Number(args.number));
-      if (args.json) jsonOut(result.pr);
-      else printPr(result.pr);
+      if (args.json) jsonOut(result);
+      else printPr(result.pr, result.stack);
     });
   },
 });
@@ -516,6 +516,28 @@ const approve = defineCommand({
   },
 });
 
+const merge = defineCommand({
+  meta: { name: "merge", description: "Merge a ready PR and close the Jira ticket" },
+  args: {
+    task: { type: "positional", description: "Task id", required: false },
+    yes: yesArg,
+    json: jsonArg,
+  },
+  async run({ args }) {
+    await withDex({ yes: args.yes }, async (dex) => {
+      const taskId = args.task ?? (await dex.next()).recommendation.taskId;
+      if (!taskId) throw new DexError("Pass a task id.", { hint: "dex merge MCP-469" });
+      const snapshot = await dex.merge(taskId, { yes: args.yes });
+      if (args.json) jsonOut(snapshot);
+      else {
+        console.log(`Merged ${snapshot.evidence.workItem.id}.`);
+        console.log();
+        printStatus(snapshot);
+      }
+    });
+  },
+});
+
 const history = defineCommand({
   meta: { name: "history", description: "Show the activity timeline" },
   args: {
@@ -563,6 +585,7 @@ const main = defineCommand({
     config: configCmd,
     history,
     approve,
+    merge,
   },
   async run({ args }) {
     await withDex({}, async (dex) => {

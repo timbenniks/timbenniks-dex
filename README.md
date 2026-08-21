@@ -92,6 +92,7 @@ Override the home directory with `DEX_HOME` (used by tests and CI).
 | `dex review [target]` | Review agent + acceptance checks |
 | `dex fix [target]` | Fix CI / comments / tests |
 | `dex approve [task]` | Record human approval |
+| `dex merge [task]` | Merge a ready PR and close Jira |
 | `dex sessions` / `attach` / `stop` | Native agent sessions |
 | `dex sync` | Refresh Jira + GitHub |
 | `dex history` | Timeline |
@@ -107,7 +108,8 @@ Demo mode is complete. A live project needs:
 2. **GitHub** via `gh auth login`
 3. **Claude Code** (or another harness) on `PATH` for `--terminal`
 4. **tmux** so native sessions survive the TUI
-5. A real repo with `.dex/project.yaml` pointing at that Jira JQL and GitHub repo
+5. Optional **Codex** / **Pi** / **cursor-agent** on PATH (`agents.*.agent` in project.yaml)
+6. A real repo with `.dex/project.yaml` pointing at that Jira JQL and GitHub repo
 
 Tokens are never stored in project YAML.
 
