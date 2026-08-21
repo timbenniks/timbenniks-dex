@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { AgentRuntimeRegistry, resolveRuntime } from "./agents";
+import { AgentRuntimeRegistry, resolveRuntime, sendUnsupported } from "./agents";
 import { buildBrief, buildFixBrief } from "./brief";
 import {
   agentTemplates,
@@ -654,6 +654,9 @@ export class Dex {
         code: "SESSION_UNKNOWN",
         hint: 'Start the task first, then `dex send <task> "follow up"`.',
       });
+    }
+    if (selected.runtime !== "acp") {
+      sendUnsupported(selected.runtime);
     }
     const runtime = new AgentRuntimeRegistry(this.db, await this.gitHost(project)).runtime(
       selected.runtime,

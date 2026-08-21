@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { unlinkSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AcpClient, acpActivityLines, permissionOptionId } from "../src/acp";
+import { AcpClient, acpActivityLines, permissionOptionId, waitForPath } from "../src/acp";
 import { writeYaml } from "../src/config";
 import { Dex } from "../src/dex";
-import { createFixtureRepo } from "./helpers";
+import { createFixtureRepo, tempDir } from "./helpers";
 
 const fixture = join(import.meta.dir, "fixtures/acp-agent.ts");
 
@@ -105,10 +107,19 @@ test(
         expect(started.session.runtime).toBe("acp");
         expect(started.session.status).toBe("running");
         expect(started.session.metadata?.acpSessionId).toBe("sess-mock");
-        const sent = await dex.send("MCP-482", "Also cover the error path.");
-        expect(sent.status).toBe("running");
-        expect(Number(sent.metadata?.updates)).toBeGreaterThan(1);
-        expect(sent.metadata?.activities).toContain("mock acp complete");
+        const [first, second] = await Promise.all([
+          dex.send("MCP-482", "Also cover the error path."),
+          dex.send("MCP-482", "And the empty-state."),
+        ]);
+        expect(first.status).toBe("running");
+        expect(second.status).toBe("running");
+        expect(Number(first.metadata?.updates)).toBeGreaterThan(1);
+        expect(Number(second.metadata?.updates)).toBeGreaterThan(1);
+        const latest = dex.db.getAgentRun(started.session.id);
+        expect(Number(latest?.metadata?.updates)).toBeGreaterThanOrEqual(
+          Math.max(Number(first.metadata?.updates), Number(second.metadata?.updates)),
+        );
+        expect(latest?.metadata?.activities).toContain("mock acp complete");
         const transcript = await Bun.file(join(started.worktree.path, ".dex", "acp.json")).json();
         expect(transcript.sessionId).toBe("sess-mock");
         expect(transcript.stopReason).toBe("end_turn");
@@ -124,4 +135,75 @@ test(
     }
   },
   { timeout: 20_000 },
+);
+
+test("dex send refuses follow-ups on non-ACP sessions", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home, yes: true });
+  try {
+    const project = await dex.init({ demo: true, name: "MCP Profile Hub" });
+    dex.db.insertAgentRun({
+      id: "run-term",
+      projectId: project.config.project.id,
+      workItemId: "MCP-482",
+      runtime: "terminal",
+      agent: "claude",
+      role: "implementation",
+      status: "running",
+      startedAt: new Date().toISOString(),
+    });
+    await expect(dex.send("MCP-482", "hello")).rejects.toMatchObject({
+      code: "SEND_UNSUPPORTED",
+    });
+  } finally {
+    dex.close();
+  }
+});
+
+test(
+  "waitForPath ignores a stale socket until the host answers status",
+  async () => {
+    const dir = await tempDir("acp-sock");
+    const socketPath = join(dir, "acp.sock");
+    await writeFile(socketPath, "stale");
+    let ready = false;
+    const waiting = waitForPath(socketPath, 4_000).then(() => {
+      ready = true;
+    });
+    await Bun.sleep(80);
+    expect(ready).toBe(false);
+    try {
+      unlinkSync(socketPath);
+    } catch {
+      // already gone
+    }
+    const server = Bun.listen({
+      unix: socketPath,
+      socket: {
+        data(socket, data) {
+          const buffer = new TextDecoder().decode(data);
+          for (const line of buffer.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            const message = JSON.parse(trimmed) as { id?: string };
+            socket.write(
+              `${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { ok: true } })}\n`,
+            );
+          }
+        },
+      },
+    });
+    try {
+      await waiting;
+      expect(ready).toBe(true);
+    } finally {
+      server.stop(true);
+      try {
+        unlinkSync(socketPath);
+      } catch {
+        // already gone
+      }
+    }
+  },
+  { timeout: 10_000 },
 );

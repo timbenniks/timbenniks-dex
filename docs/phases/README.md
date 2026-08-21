@@ -25,7 +25,7 @@ Jira task → worktree → Claude/stub session → tests → PR → CI/review �
 | 14 | TUI detail + OpenTUI diff | done (work/PR detail screens, DiffRenderable, finding jump) |
 | 15 | ACP JSON-RPC | done (initialize / session/new / session/prompt over stdio) |
 | 16 | Diff syntax highlighting | done (OpenTUI SyntaxStyle + tree-sitter filetypes) |
-| 17 | ACP keep-alive | done (`dex send`, host socket, `--yes` permissions) |
+| 17 | ACP keep-alive | done (`dex send` ACP-only, serialized host RPCs, live socket wait) |
 | 18 | Agent activity | done (session/update lines on the agent screen) |
 
 ## Definition of done for this milestone
