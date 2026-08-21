@@ -150,7 +150,7 @@ export function allAutomatedGreen(evidence: TaskEvidence) {
   );
   const testsGreen =
     evidence.tests.length === 0 ||
-    Object.values(latestByName(evidence.tests)).every((run) => run.status === "passed");
+    latestTestsByName(evidence.tests).every((run) => run.status === "passed");
   return checksGreen && conversationsGreen && findingsGreen && testsGreen && pr.state === "open";
 }
 
@@ -163,15 +163,15 @@ function needsFix(pr: PullRequest, tests: TestRunRecord[], findings: TaskEvidenc
 }
 
 function latestFailed(tests: TestRunRecord[]) {
-  return Object.values(latestByName(tests)).some((run) => run.status === "failed");
+  return latestTestsByName(tests).some((run) => run.status === "failed");
 }
 
-function latestByName(tests: TestRunRecord[]) {
-  const map: Record<string, TestRunRecord> = {};
-  for (const run of [...tests].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
-    map[run.name] = run;
+export function latestTestsByName(tests: TestRunRecord[]): TestRunRecord[] {
+  const map = new Map<string, TestRunRecord>();
+  for (const run of [...tests].sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
+    if (!map.has(run.name)) map.set(run.name, run);
   }
-  return map;
+  return [...map.values()];
 }
 
 function fixReason(evidence: TaskEvidence) {

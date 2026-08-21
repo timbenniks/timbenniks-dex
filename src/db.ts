@@ -468,6 +468,14 @@ export class DexDb {
     return rows.map(mapTest);
   }
 
+  resolveOpenFindings(projectId: string, workItemId: string, titlePrefix: string) {
+    this.sqlite.run(
+      `UPDATE review_findings SET status = 'resolved', resolved_at = ?
+       WHERE project_id = ? AND work_item_id = ? AND status = 'open' AND title LIKE ?`,
+      [now(), projectId, workItemId, `${titlePrefix}%`],
+    );
+  }
+
   insertFinding(
     projectId: string,
     workItemId: string | undefined,

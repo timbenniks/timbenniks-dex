@@ -55,6 +55,13 @@ export type ReadinessAssessment = {
   suggestions: string[];
 };
 
+export type AcceptanceCheck = {
+  id: string;
+  criterion: string;
+  state: "pass" | "warn" | "fail";
+  reason: string;
+};
+
 export type CheckResult = {
   name: string;
   status: "queued" | "running" | "passed" | "failed" | "cancelled" | "unknown";
@@ -203,6 +210,7 @@ export type TaskEvidence = {
   tests: TestRunRecord[];
   pr?: PullRequest;
   findings: ReviewFinding[];
+  acceptance?: AcceptanceCheck[];
   blocked?: boolean;
   blockReason?: string;
   humanApproved: boolean;

@@ -83,13 +83,15 @@ Override the home directory with `DEX_HOME` (used by tests and CI).
 | `dex doctor` | Tooling and integration checks |
 | `dex tasks` | Jira / demo work queue |
 | `dex prepare [task]` | Agent-readiness scoring |
+| `dex prepare [task] --enrich --apply` | Ticket agent proposes; Dex updates Jira/demo |
 | `dex start [task]` | Worktree + branch + agent |
 | `dex status [task]` | Derived lifecycle state |
 | `dex next` | Highest-value next action |
 | `dex test [task]` | Configured local validation |
 | `dex prs` / `dex pr [n]` | GitHub PR state |
-| `dex review [target]` | Review agent |
+| `dex review [target]` | Review agent + acceptance checks |
 | `dex fix [target]` | Fix CI / comments / tests |
+| `dex approve [task]` | Record human approval |
 | `dex sessions` / `attach` / `stop` | Native agent sessions |
 | `dex sync` | Refresh Jira + GitHub |
 | `dex history` | Timeline |

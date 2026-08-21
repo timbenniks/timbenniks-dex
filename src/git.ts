@@ -59,6 +59,12 @@ export class GitCli {
     return result.stdout.trim() || "HEAD";
   }
 
+  async headSha(cwd = this.cwd) {
+    const result = await runCommand("git", ["rev-parse", "HEAD"], { cwd, reject: false });
+    if (result.exitCode !== 0) return undefined;
+    return result.stdout.trim() || undefined;
+  }
+
   async detectDefaultBranch(cwd = this.cwd) {
     const symbolic = await runCommand("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], {
       cwd,

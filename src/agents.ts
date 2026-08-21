@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { LoadedProject } from "./config";
 import { type DexDb, id, now } from "./db";
 import type { DemoGithubProvider } from "./demo";
+import { proposeEnrichment } from "./enrich";
 import { DexError } from "./errors";
 import { GitCli } from "./git";
 import { runCommand, which } from "./process";
@@ -62,6 +63,7 @@ export class StubAgentRuntime implements AgentRuntime {
       );
       const git = new GitCli(input.worktreePath);
       await git.commitAll(`dex: ${input.role} ${input.workItemId}`, input.worktreePath);
+      await stampPrHead(git, this.gitHost, input.workItemId, input.branch);
     }
 
     if (input.role === "implementation") {
@@ -76,6 +78,8 @@ export class StubAgentRuntime implements AgentRuntime {
           base: "main",
           workItemId: input.workItemId,
         });
+        const git = new GitCli(input.worktreePath);
+        await stampPrHead(git, this.gitHost, input.workItemId, input.branch);
         session.metadata = { ...session.metadata, pr: pr.number };
       }
     }
@@ -104,6 +108,29 @@ export class StubAgentRuntime implements AgentRuntime {
         status: "open",
         createdAt: now(),
       });
+    }
+
+    if (input.role === "ticket") {
+      const proposal = proposeEnrichment({
+        id: input.workItemId,
+        provider: "stub",
+        title: markdownSection(input.prompt, "Title") ?? input.workItemId,
+        description: markdownSection(input.prompt, "Objective"),
+        status: "To Do",
+        statusGroup: "ready",
+        labels: [],
+      });
+      await writeFile(
+        join(input.worktreePath, ".dex", "ticket-proposal.md"),
+        proposal.description,
+        "utf8",
+      );
+      await writeFile(
+        join(input.worktreePath, ".dex", "ticket-proposal.json"),
+        `${JSON.stringify(proposal, null, 2)}\n`,
+        "utf8",
+      );
+      session.metadata = { ...session.metadata, proposal: true };
     }
 
     session.status = "completed";
@@ -240,4 +267,30 @@ export function resolveRuntime(
 
 function quote(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function markdownSection(text: string, heading: string) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex(
+    (line) =>
+      line
+        .replace(/^#+\s*/, "")
+        .trim()
+        .toLowerCase() === heading.toLowerCase(),
+  );
+  if (start < 0) return undefined;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^#+\s+\S/.test(line.trim()));
+  const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  return body || undefined;
+}
+
+async function stampPrHead(git: GitCli, host: GitHostProvider, workItemId: string, branch: string) {
+  const sha = await git.headSha();
+  if (!sha) return;
+  const prs = await host.listPullRequests();
+  const pr = prs.find(
+    (item) => item.linkedWorkItemIds.includes(workItemId) || item.headRef === branch,
+  );
+  if (pr) pr.headSha = sha;
 }

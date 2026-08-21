@@ -8,12 +8,23 @@ import {
 import type { Dex } from "./dex";
 import { greeting } from "./personality";
 import { stateLabel } from "./state";
-import type { TaskSnapshot } from "./types";
+import type { DexEvent, TaskSnapshot } from "./types";
 import { VERSION } from "./version";
 
 type Screen = "home" | "work" | "prs" | "agents" | "tests" | "history" | "projects" | "settings";
 
 const NAV: Screen[] = ["home", "work", "prs", "agents", "tests", "history", "projects", "settings"];
+
+const PALETTE = [
+  { id: "start", label: "Start task with agent" },
+  { id: "enrich", label: "Enrich ticket (Dex applies the Jira update)" },
+  { id: "fix", label: "Fix failing CI or review comments" },
+  { id: "review", label: "Review against acceptance criteria" },
+  { id: "test", label: "Run local validation" },
+  { id: "approve", label: "Record human approval" },
+  { id: "sync", label: "Refresh Jira and GitHub" },
+  { id: "quit", label: "Quit Dex" },
+];
 
 const THEME = {
   bg: "#10141a",
@@ -55,6 +66,10 @@ class DexTui {
   private selected = 0;
   private navIndex = 0;
   private snapshots: TaskSnapshot[] = [];
+  private events: DexEvent[] = [];
+  private overlay: "none" | "palette" | "inspect" = "none";
+  private paletteQuery = "";
+  private paletteIndex = 0;
   private projectName = "Dex";
   private status = "loading";
   private root: BoxRenderable;
@@ -127,6 +142,7 @@ class DexTui {
       this.projectName = project.config.project.name;
       await this.dex.sync(Promise.resolve(project));
       this.snapshots = await this.dex.snapshots(project);
+      this.events = await this.dex.history();
       this.status = `${this.snapshots.length} items`;
     } catch (error) {
       this.status = error instanceof Error ? error.message : "No project yet. Run dex init.";
@@ -136,13 +152,81 @@ class DexTui {
 
   handle(key: KeyEvent) {
     const name = key.name ?? "";
+    const raw = (key as { sequence?: string; raw?: string }).sequence ?? "";
+
+    if (this.overlay === "palette") {
+      if (name === "escape") {
+        this.overlay = "none";
+        this.paletteQuery = "";
+        this.draw();
+        return;
+      }
+      if (name === "backspace") {
+        this.paletteQuery = this.paletteQuery.slice(0, -1);
+        this.paletteIndex = 0;
+        this.draw();
+        return;
+      }
+      if (name === "down" || name === "j") {
+        this.paletteIndex = Math.min(
+          this.paletteIndex + 1,
+          Math.max(0, this.paletteHits().length - 1),
+        );
+        this.draw();
+        return;
+      }
+      if (name === "up" || name === "k") {
+        this.paletteIndex = Math.max(0, this.paletteIndex - 1);
+        this.draw();
+        return;
+      }
+      if (name === "return" || name === "enter") {
+        const hit = this.paletteHits()[this.paletteIndex];
+        this.overlay = "none";
+        this.paletteQuery = "";
+        if (hit) void this.runPalette(hit.id);
+        else this.draw();
+        return;
+      }
+      const ch = raw.length === 1 ? raw : name.length === 1 ? name : "";
+      if (ch && ch !== "/") {
+        this.paletteQuery += ch;
+        this.paletteIndex = 0;
+        this.draw();
+      }
+      return;
+    }
+
+    if (this.overlay === "inspect" && (name === "escape" || name === "i")) {
+      this.overlay = "none";
+      this.draw();
+      return;
+    }
+
     if (name === "q") {
       this.renderer.destroy();
       return;
     }
+    if (
+      name === "/" ||
+      (((key as { ctrl?: boolean; meta?: boolean }).ctrl ||
+        (key as { ctrl?: boolean; meta?: boolean }).meta) &&
+        (name === "k" || name === "K"))
+    ) {
+      this.overlay = "palette";
+      this.paletteQuery = "";
+      this.paletteIndex = 0;
+      this.draw();
+      return;
+    }
+    if (name === "i" || name === "space") {
+      this.overlay = this.overlay === "inspect" ? "none" : "inspect";
+      this.draw();
+      return;
+    }
     if (name === "?") {
       this.status =
-        "j/k move · enter open · s start · f fix · r review · t test · o github · q quit";
+        "j/k move · / palette · i inspect · s start · e enrich · f fix · r review · t test · y approve · q quit";
       this.draw();
       return;
     }
@@ -154,7 +238,7 @@ class DexTui {
       return;
     }
     if (name === "j" || name === "down") {
-      this.selected = Math.min(this.selected + 1, Math.max(0, this.rows().length - 1));
+      this.selected = Math.min(this.selected + 1, Math.max(0, this.listLength() - 1));
       this.draw();
       return;
     }
@@ -165,6 +249,10 @@ class DexTui {
     }
     if (name === "s") {
       void this.action("start");
+      return;
+    }
+    if (name === "e") {
+      void this.action("enrich");
       return;
     }
     if (name === "f") {
@@ -179,6 +267,10 @@ class DexTui {
       void this.action("test");
       return;
     }
+    if (name === "y") {
+      void this.action("approve");
+      return;
+    }
     if (name === "o") {
       const snapshot = this.rows()[this.selected];
       const url = snapshot?.evidence.pr?.url ?? snapshot?.evidence.workItem.url;
@@ -187,7 +279,7 @@ class DexTui {
     }
   }
 
-  private async action(kind: "start" | "fix" | "review" | "test") {
+  private async action(kind: "start" | "fix" | "review" | "test" | "enrich" | "approve") {
     const snapshot = this.rows()[this.selected];
     if (!snapshot) return;
     const id = snapshot.evidence.workItem.id;
@@ -198,12 +290,46 @@ class DexTui {
       if (kind === "fix") await this.dex.fix(id, { yes: true });
       if (kind === "review") await this.dex.review(id);
       if (kind === "test") await this.dex.test(id);
+      if (kind === "enrich") await this.dex.enrich(id, { apply: true, yes: true });
+      if (kind === "approve") await this.dex.approve(id);
       await this.refresh();
       this.status = `${kind} ${id} done`;
     } catch (error) {
       this.status = error instanceof Error ? error.message : String(error);
     }
     this.draw();
+  }
+
+  private paletteHits() {
+    const q = this.paletteQuery.toLowerCase();
+    return PALETTE.filter(
+      (item) => !q || item.id.includes(q) || item.label.toLowerCase().includes(q),
+    );
+  }
+
+  private async runPalette(id: string) {
+    if (id === "quit") {
+      this.renderer.destroy();
+      return;
+    }
+    if (id === "sync") {
+      this.status = "syncing…";
+      this.draw();
+      await this.refresh();
+      this.status = "synced";
+      this.draw();
+      return;
+    }
+    if (
+      id === "start" ||
+      id === "fix" ||
+      id === "review" ||
+      id === "test" ||
+      id === "enrich" ||
+      id === "approve"
+    ) {
+      await this.action(id);
+    }
   }
 
   private rows() {
@@ -215,6 +341,11 @@ class DexTui {
     return this.snapshots;
   }
 
+  private listLength() {
+    if (this.screen === "history") return Math.min(20, this.events.length);
+    return this.rows().length;
+  }
+
   draw() {
     const attention = this.snapshots.filter((snapshot) =>
       ["FIXING", "FAILED", "BLOCKED", "HUMAN_REVIEW"].includes(snapshot.state),
@@ -222,8 +353,38 @@ class DexTui {
     this.header.content = `Dex ─ ${this.projectName}                                          v${VERSION}`;
     this.nav.content = `  ${greeting()}  ${attention ? `${attention} need attention.` : "Quiet queue."}\n  ${NAV.map((item, index) => (index === this.navIndex ? `[${label(item)}]` : label(item))).join("   ")}`;
 
+    if (this.overlay === "palette") {
+      this.list.content =
+        this.paletteHits()
+          .map(
+            (item, index) =>
+              `${index === this.paletteIndex ? "▸ " : "  "}${item.id.padEnd(10)} ${item.label}`,
+          )
+          .join("\n") || "No matching commands.";
+      this.detail.content = `Command palette\n\n> ${this.paletteQuery}\n\nEnter runs the selected command.\nEsc closes.`;
+      this.footer.content = `  / ${this.paletteQuery}\n  type to filter · ↵ run · esc close`;
+      return;
+    }
+
     const rows = this.rows();
-    if (!rows.length) {
+    if (this.screen === "history") {
+      this.list.content = this.events.length
+        ? this.events
+            .slice(0, 20)
+            .map((event, index) => {
+              const time = new Date(event.timestamp).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+              return `${index === this.selected ? "▸ " : "  "}${time}  ${event.summary}`;
+            })
+            .join("\n")
+        : emptyCopy("history");
+      const event = this.events[this.selected];
+      this.detail.content = event
+        ? `${event.type}\n${event.summary}\n\n${event.taskId ?? ""}`
+        : this.status;
+    } else if (!rows.length) {
       this.list.content = emptyCopy(this.screen);
       this.detail.content = this.status;
     } else {
@@ -235,9 +396,12 @@ class DexTui {
         })
         .join("\n");
       const snapshot = rows[this.selected]!;
-      this.detail.content = detailCopy(snapshot, this.screen);
+      this.detail.content = detailCopy(
+        snapshot,
+        this.overlay === "inspect" ? "inspect" : this.screen,
+      );
     }
-    this.footer.content = `  ${this.status}\n  j/k  ↵ open  s start  f fix  r review  t test  o open  ? help  q quit`;
+    this.footer.content = `  ${this.status}\n  j/k  / palette  i inspect  s start  e enrich  f fix  r review  y approve  q quit`;
   }
 }
 
@@ -263,7 +427,7 @@ function emptyCopy(screen: Screen) {
   }
 }
 
-function detailCopy(snapshot: TaskSnapshot, screen: Screen) {
+function detailCopy(snapshot: TaskSnapshot, screen: Screen | "inspect") {
   const item = snapshot.evidence.workItem;
   const pr = snapshot.evidence.pr;
   const lines = [
@@ -282,7 +446,14 @@ function detailCopy(snapshot: TaskSnapshot, screen: Screen) {
     "Suggested",
     snapshot.recommendation.reason,
   ];
-  if (screen === "tests") {
+  if (snapshot.evidence.acceptance?.length) {
+    lines.push("", "Acceptance");
+    for (const check of snapshot.evidence.acceptance) {
+      const mark = check.state === "pass" ? "✓" : check.state === "warn" ? "⚠" : "✗";
+      lines.push(`${mark} ${check.criterion}`);
+    }
+  }
+  if (screen === "tests" || screen === "inspect") {
     lines.push("", "Recent tests");
     for (const run of snapshot.evidence.tests.slice(0, 6)) {
       lines.push(`${run.status === "passed" ? "✓" : "✗"} ${run.name}`);

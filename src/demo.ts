@@ -260,5 +260,6 @@ export function demoPr469(): PullRequest {
       },
     ],
     linkedWorkItemIds: ["MCP-469"],
+    headSha: "demo-seed-mcp-469",
   };
 }
