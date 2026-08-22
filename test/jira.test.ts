@@ -6,8 +6,8 @@ import { loadYaml, projectConfigSchema } from "../src/config";
 import { Dex } from "../src/dex";
 import { DexError } from "../src/errors";
 import {
-  adfToText,
   acliLogin,
+  adfToText,
   DEFAULT_JIRA_SITE,
   groupStatus,
   JiraProvider,

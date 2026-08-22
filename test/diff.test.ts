@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Dex } from "../src/dex";
-import { diffLineIndex, demoDiff, formatDiff, parseUnifiedDiff, splitDiffFiles } from "../src/diff";
+import { demoDiff, diffLineIndex, formatDiff, parseUnifiedDiff, splitDiffFiles } from "../src/diff";
 import { createFixtureRepo } from "./helpers";
 
 test("demoDiff hunk counts match the patch body", () => {
