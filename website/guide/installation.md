@@ -93,11 +93,11 @@ bun run build
 bun run preview
 ```
 
-Root shortcuts (after `bun install` in the Dex repo):
+Root shortcuts (after `cd website && npm install` or `bun install`):
 
 ```bash
-bun run docs:dev
-bun run docs:build
+npm run docs:dev
+npm run docs:build
 ```
 
 ## Next

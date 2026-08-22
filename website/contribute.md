@@ -40,8 +40,8 @@ bun run preview
 From the Dex repo root:
 
 ```bash
-bun run docs:dev
-bun run docs:build
+npm run docs:dev
+npm run docs:build
 ```
 
 Edit Markdown under `website/`. Config is `website/.vitepress/config.ts`. Please keep command names, YAML keys, and permission behavior matching `src/` — do not document v1.5 features (notifications, metrics product, natural-language shell).

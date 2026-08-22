@@ -32,7 +32,7 @@ State is **derived**, not a field you set. If CI is red, the task is fixing. If 
 The full site (prerequisites, install, getting started, TUI, agents, CLI) is VitePress in [`website/`](website/):
 
 ```bash
-bun run docs:dev          # http://localhost:5173
+npm run docs:dev          # http://localhost:5173
 ```
 
 GitHub-readable copies: [`docs/guides`](docs/guides). Implementation phase notes: [`docs/phases/README.md`](docs/phases/README.md).
@@ -171,7 +171,7 @@ Omit a target and Dex infers from the current worktree / branch, or opens a sele
 bun test
 bun run typecheck
 bun run lint
-bun run docs:dev          # VitePress at http://localhost:5173 (cd website && bun install first)
+npm run docs:dev          # VitePress at http://localhost:5173 (cd website && npm install first)
 ```
 
 Use `DEX_HOME` to isolate Dex's database from your real `~/.config/dex`.
