@@ -21,9 +21,9 @@ bun run preview
 
 Output: `website/.vitepress/dist`.
 
-From the Dex repository root:
+From the Dex repository root (after `cd website && bun install` or `npm install`):
 
 ```bash
-bun run docs:dev
-bun run docs:build
+npm run docs:dev
+npm run docs:build
 ```
