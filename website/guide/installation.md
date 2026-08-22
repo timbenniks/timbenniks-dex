@@ -29,6 +29,13 @@ bun src/cli.ts --help
 bun run dex --help
 ```
 
+With **npm**, put `--` before Dex arguments or npm treats them as its own flags:
+
+```bash
+npm run dex -- init --demo --yes --name "My Project"   # correct
+npm run dex init --demo --yes --name "My Project"      # wrong — npm swallows --demo, --yes, --name
+```
+
 The rest of these docs assume `dex` is on your PATH. Substitute `bun src/cli.ts` anywhere you see `dex`.
 
 ## Check the environment
@@ -37,7 +44,9 @@ The rest of these docs assume `dex` is on your PATH. Substitute `bun src/cli.ts`
 dex doctor
 ```
 
-Doctor prints version, Bun, git, `gh` auth, Jira, Claude, Codex, tmux, ACP, and whether a `.dex/project.yaml` exists. Missing harnesses are **warnings**, not failures.
+Doctor prints version, Bun, git, `gh` auth, Jira, Claude, Codex, tmux, ACP, and whether a `.dex/project.yaml` exists. Missing harnesses are **warnings**, not failures. Subcommands such as `dex doctor` print their output and **exit** — they do not launch the TUI.
+
+A tmux warning (`native attach needs tmux`) means native agents started from the **TUI** need tmux for background sessions and `dex attach`. It is safe to ignore for demo, stub, ACP, or `dex start --terminal` from a normal shell. See [Agents — Terminal](/product/agents#terminal).
 
 JSON:
 
@@ -93,7 +102,7 @@ bun run build
 bun run preview
 ```
 
-Root shortcuts (after `cd website && npm install` or `bun install`):
+Root shortcuts (install website deps automatically):
 
 ```bash
 npm run docs:dev

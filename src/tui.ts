@@ -146,8 +146,7 @@ class DexTui {
   private projectName = "Dex";
   private status = "loading";
   private root: BoxRenderable;
-  private header: TextRenderable;
-  private nav: TextRenderable;
+  private topBar: TextRenderable;
   private listBox: BoxRenderable;
   private detailBox: BoxRenderable;
   private list: TextRenderable;
@@ -190,11 +189,15 @@ class DexTui {
       backgroundColor: theme.bg,
       padding: 1,
     });
-    this.header = new TextRenderable(renderer, { id: "header", fg: theme.fg });
-    this.nav = new TextRenderable(renderer, { id: "nav", fg: theme.muted });
+    this.topBar = new TextRenderable(renderer, {
+      id: "top-bar",
+      fg: theme.fg,
+      flexShrink: 0,
+    });
     const body = new BoxRenderable(renderer, {
       id: "body",
       flexGrow: 1,
+      flexShrink: 1,
       flexDirection: "row",
       gap: 2,
     });
@@ -220,15 +223,14 @@ class DexTui {
     });
     this.listBox = listBox;
     this.detailBox = detailBox;
-    this.list = new TextRenderable(renderer, { id: "list", fg: theme.fg });
+    this.list = new TextRenderable(renderer, { id: "list", fg: theme.fg, flexShrink: 0 });
     this.detail = new TextRenderable(renderer, { id: "detail", fg: theme.fg, flexGrow: 1 });
     listBox.add(this.list);
     detailBox.add(this.detail);
     body.add(listBox);
     body.add(detailBox);
-    this.footer = new TextRenderable(renderer, { id: "footer", fg: theme.muted });
-    this.root.add(this.header);
-    this.root.add(this.nav);
+    this.footer = new TextRenderable(renderer, { id: "footer", fg: theme.muted, flexShrink: 0 });
+    this.root.add(this.topBar);
     this.root.add(body);
     this.root.add(this.footer);
     renderer.root.add(this.root);
@@ -830,8 +832,14 @@ class DexTui {
 
   draw() {
     const attention = this.attentionRows().length;
-    this.header.content = `Dex ─ ${this.projectName}                                          v${VERSION}`;
-    this.nav.content = `  ${greeting()}  ${attention ? `${attention} need attention.` : "Quiet queue."}\n  ${NAV.map((item, index) => (index === this.navIndex ? `[${label(item)}]` : label(item))).join("   ")}`;
+    this.topBar.content = formatTopBar({
+      width: this.renderer.width ?? 80,
+      projectName: this.projectName,
+      version: VERSION,
+      greeting: greeting(),
+      attention,
+      navIndex: this.navIndex,
+    });
 
     if (this.overlay === "permission" && this.permission) {
       this.listBox.title = "Permission";
@@ -991,6 +999,24 @@ function inspectorCopy(snapshot: TaskSnapshot, screen: Screen, overlay: Overlay)
 function label(screen: Screen) {
   if (screen === "prs") return "Pull requests";
   return screen[0]!.toUpperCase() + screen.slice(1);
+}
+
+export function formatTopBar(input: {
+  width: number;
+  projectName: string;
+  version: string;
+  greeting: string;
+  attention: number;
+  navIndex: number;
+}) {
+  const title = `Dex ─ ${input.projectName}`;
+  const version = `v${input.version}`;
+  const inner = Math.max(20, input.width - 2);
+  const pad = Math.max(1, inner - title.length - version.length);
+  const headerLine = `${title}${" ".repeat(pad)}${version}`;
+  const statusLine = `  ${input.greeting}  ${input.attention ? `${input.attention} need attention.` : "Quiet queue."}`;
+  const navLine = `  ${NAV.map((item, index) => (index === input.navIndex ? `[${label(item)}]` : label(item))).join("   ")}`;
+  return `${headerLine}\n${statusLine}\n${navLine}`;
 }
 
 function emptyCopy(screen: Screen) {

@@ -137,9 +137,7 @@ export async function acliLogin(input: {
   await requireAcli();
   const host = jiraHost(input.site);
   if (input.web || !input.token) {
-    const args = ["jira", "auth", "login", "--web"];
-    if (host) args.push("--site", host);
-    const code = await runInteractive("acli", args);
+    const code = await runInteractive("acli", ["jira", "auth", "login", "--web"]);
     if (code !== 0) {
       throw new DexError("Jira ACLI login failed.", {
         code: "JIRA_AUTH",

@@ -37,7 +37,7 @@ The TUI is the product. Use it as the daily driver; fall back to the CLI in scri
 | `t` | Test |
 | `y` | Approve (human, SHA-bound) |
 | `m` | Merge |
-| `a` | Attach (tmux pane, or last ACP activity line) |
+| `a` | Attach (tmux pane in your current terminal, or last ACP activity line) |
 | `x` | Stop the running agent |
 | `o` | Open the most relevant target |
 | `/` or `Ctrl+K` | Command palette |

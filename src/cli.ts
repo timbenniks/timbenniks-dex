@@ -624,6 +624,36 @@ const history = defineCommand({
   },
 });
 
+const cockpit = defineCommand({
+  meta: {
+    name: "cockpit",
+    description: "Open the TUI or print a text dashboard",
+    hidden: true,
+  },
+  args: { json: jsonArg },
+  async run({ args }) {
+    await withDex({}, async (dex) => {
+      if (!process.stdout.isTTY || process.env.DEX_NO_TUI === "1") {
+        try {
+          await printDashboard(dex);
+        } catch {
+          console.log(`Dex v${VERSION}`);
+          console.log("Run `dex init --demo` in a git repo to see the workflow.");
+          console.log("Run `dex doctor` to inspect the local environment.");
+        }
+        return;
+      }
+      if (args.json) {
+        const nextResult = await dex.next();
+        jsonOut(nextResult);
+        return;
+      }
+      const { launchTui } = await import("./tui");
+      await launchTui(dex);
+    });
+  },
+});
+
 const main = defineCommand({
   meta: {
     name: "dex",
@@ -633,7 +663,9 @@ const main = defineCommand({
   args: {
     json: jsonArg,
   },
+  default: "cockpit",
   subCommands: {
+    cockpit,
     init,
     doctor: doctorCmd,
     projects,
@@ -660,27 +692,6 @@ const main = defineCommand({
     history,
     approve,
     merge,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      if (!process.stdout.isTTY || process.env.DEX_NO_TUI === "1") {
-        try {
-          await printDashboard(dex);
-        } catch {
-          console.log(`Dex v${VERSION}`);
-          console.log("Run `dex init --demo` in a git repo to see the workflow.");
-          console.log("Run `dex doctor` to inspect the local environment.");
-        }
-        return;
-      }
-      if (args.json) {
-        const nextResult = await dex.next();
-        jsonOut(nextResult);
-        return;
-      }
-      const { launchTui } = await import("./tui");
-      await launchTui(dex);
-    });
   },
 });
 

@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { Dex } from "../src/dex";
-import { diffLineIndex, formatDiff, parseUnifiedDiff, splitDiffFiles } from "../src/diff";
+import { diffLineIndex, demoDiff, formatDiff, parseUnifiedDiff, splitDiffFiles } from "../src/diff";
 import { createFixtureRepo } from "./helpers";
+
+test("demoDiff hunk counts match the patch body", () => {
+  const raw = demoDiff(["src/profile/discovery.ts"], "Profile metadata endpoint");
+  expect(raw).toContain("@@ -1,3 +1,4 @@");
+  expect(parseUnifiedDiff(raw).filter((line) => line.kind === "add")).toHaveLength(2);
+});
 
 test("splitDiffFiles and finding jump stay bound to a file line", () => {
   const raw = `diff --git a/src/a.ts b/src/a.ts

@@ -32,7 +32,7 @@ State is **derived**, not a field you set. If CI is red, the task is fixing. If 
 The full site (prerequisites, install, getting started, TUI, agents, CLI) is VitePress in [`website/`](website/):
 
 ```bash
-npm run docs:dev          # http://localhost:5173
+npm run docs:dev          # http://localhost:5173 (auto-installs website deps)
 ```
 
 GitHub-readable copies: [`docs/guides`](docs/guides). Implementation phase notes: [`docs/phases/README.md`](docs/phases/README.md).
@@ -55,8 +55,11 @@ For a live project you also want:
 
 - `gh` authenticated (`gh auth login`)
 - [Atlassian CLI](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/) (`acli`) and `dex auth jira`
-- `tmux` so native Claude/Codex sessions survive the TUI
-- the harness binary on `PATH` (`claude`, `codex`, `pi`, or `cursor-agent`)
+- a harness binary on `PATH` (`claude`, `codex`, `pi`, or `cursor-agent`)
+
+Optional, depending on workflow:
+
+- **`tmux`** — only if you start **native** agents (`--runtime terminal`) from the **TUI** and want `dex attach` to a background session. Not required for demo, stub, ACP, or `dex start --terminal` from a normal shell. See [Agents](docs/guides/agents.md#terminal).
 
 The **stub** runtime proves the whole loop without any of those.
 
@@ -89,11 +92,13 @@ If there is a TTY, `dex` opens the OpenTUI cockpit. If not (or `DEX_NO_TUI=1`), 
 ```bash
 cd /path/to/your/repo
 dex init                 # interactive, or pass --name / --jira-site / --github
-dex auth jira             # acli OAuth; default site contentstack.atlassian.net
+dex auth jira             # browser OAuth via acli (site chosen in the browser)
 dex doctor
 dex tasks
 dex start                # picks a ready task, or pass MCP-123
-dex attach MCP-123
+# TUI + native Claude: install tmux, then dex attach MCP-123 in another terminal window
+# TUI without tmux: dex start MCP-123 --runtime acp
+# Shell only: dex start MCP-123 --terminal   # runs Claude in the current terminal
 ```
 
 Project config lives next to the repo:
@@ -159,7 +164,7 @@ ACP tool prompts appear as an overlay (`y` allow, `n` deny). Full map: [TUI guid
 | `dex sessions` / `attach` / `send` / `permit` / `stop` | Agent sessions |
 | `dex sync` | Refresh Jira + GitHub |
 | `dex history` | Timeline |
-| `dex auth jira` | Log in to Jira through `acli` (browser OAuth, or `--email` / `--token`) |
+| `dex auth jira` | Log in to Jira through `acli` (browser OAuth, or `--email` / `--token` for headless) |
 
 Omit a target and Dex infers from the current worktree / branch, or opens a selector.
 
@@ -171,7 +176,7 @@ Omit a target and Dex infers from the current worktree / branch, or opens a sele
 bun test
 bun run typecheck
 bun run lint
-npm run docs:dev          # VitePress at http://localhost:5173 (cd website && npm install first)
+npm run docs:dev          # VitePress at http://localhost:5173 (installs website deps automatically)
 ```
 
 Use `DEX_HOME` to isolate Dex's database from your real `~/.config/dex`.

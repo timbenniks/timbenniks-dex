@@ -18,9 +18,9 @@ Positional targets are usually a **task id** (`MCP-482`). `dex pr`, `dex diff`, 
 | `dex init` | Interactive live project: detect git/GitHub/`package.json` tests, write `.dex/` with terminal agents. |
 | `dex init --demo --yes --name "MCP Profile Hub"` | Demo Jira/GitHub fixtures, stub agents. |
 | `dex init --jira-site <url> --jql "…" --github owner/repo` | Non-interactive live flags. |
-| `dex doctor` | Bun, git, `gh` auth, Jira, Claude/Codex/tmux, project config. Missing harnesses are warnings. |
-| `dex auth jira` | Browser OAuth via `acli` (default site `contentstack.atlassian.net`). |
-| `dex auth jira --email <email> --token <token>` | Headless ACLI token login (`DEX_JIRA_TOKEN` also works). |
+| `dex doctor` | Bun, git, `gh` auth, Jira, Claude/Codex/tmux, project config. Warnings only; prints and exits (no TUI). |
+| `dex auth jira` | Browser OAuth via `acli jira auth login --web` (site chosen in the browser). |
+| `dex auth jira --email <email> --token <token>` | Headless ACLI token login with `--site` (`DEX_JIRA_TOKEN` also works). |
 | `dex config` | Resolved paths: config, db, logs, worktrees. |
 | `dex projects` | Registered project roots. |
 | `dex project [id]` | Current project (providers, root). |
@@ -70,7 +70,7 @@ There is no separate `dex pr` *create* command: the stub implementation agent op
 | Command | What it does |
 | --- | --- |
 | `dex sessions` | Running and recent sessions. |
-| `dex attach [task]` | tmux attach (terminal) or last ACP activity line. |
+| `dex attach [task]` | Attach tmux session (terminal) in the **current** terminal, or print last ACP activity. |
 | `dex send <task> "<message>"` | Follow-up on a **live ACP** session (`SEND_UNSUPPORTED` otherwise). |
 | `dex permit <task> --allow\|--deny` | Answer a parked ACP `session/request_permission`. |
 | `dex stop <task>` | Kill the running agent for that task. |

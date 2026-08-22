@@ -18,6 +18,13 @@ async function dex(home: string, cwd: string, args: string[]) {
   };
 }
 
+test("bare dex opens dashboard without subcommand errors", async () => {
+  const { root, home } = await createFixtureRepo();
+  const dashboard = await dex(home, root, []);
+  expect(dashboard.code).toBe(0);
+  expect(dashboard.stdout).not.toContain("Default sub command cockpit not found");
+});
+
 test("dex --version and doctor run", async () => {
   const { root, home } = await createFixtureRepo();
   const version = await dex(home, root, ["--version"]);
@@ -28,6 +35,7 @@ test("dex --version and doctor run", async () => {
   expect(doctor.code).toBe(0);
   expect(doctor.stdout).toContain("Dex doctor");
   expect(doctor.stdout).toContain("git");
+  expect(doctor.stdout).not.toContain("Run `dex init --demo`");
 });
 
 test(

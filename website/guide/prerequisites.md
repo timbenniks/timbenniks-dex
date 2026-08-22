@@ -32,13 +32,18 @@ Add these when you leave `--demo` and point Dex at a real repo.
 | --- | --- |
 | [`gh`](https://cli.github.com) authenticated | Discover PRs, checks, review comments, merge |
 | [Atlassian CLI](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/) (`acli`) | Live Jira queue, edits, comments, transitions |
-| `tmux` | Native Claude/Codex/Pi sessions that survive the TUI |
 | A harness on `PATH` | `claude`, `codex`, `pi`, or `cursor-agent` |
+
+Optional for native agents from the TUI:
+
+| Tool | Why |
+| --- | --- |
+| `tmux` | Keeps terminal-runtime agents alive in the background so you can `dex attach` from another shell. Not required for demo, stub, ACP, or CLI-only `dex start --terminal`. |
 
 ```bash
 gh auth login
 # brew install acli   # or the Linux package — then:
-dex auth jira         # browser OAuth against contentstack.atlassian.net
+dex auth jira         # browser OAuth (same as acli jira auth login --web)
 ```
 
 `dex doctor` **warns** when Claude, `acli`, or `gh` are missing. That is expected for the demo. It fails only on hard problems such as a missing Bun or git.
@@ -50,15 +55,14 @@ dex auth jira         # browser OAuth against contentstack.atlassian.net
 | ACP-capable agent CLI | Follow-ups (`dex send`), TUI tool-permission overlay, live `session/update` activity |
 | `xdg-open` (Linux) | TUI `o` opens the worktree, PR, or Jira URL |
 
-ACP is not required to use Dex. Terminal + tmux is the default live runtime. See [Agents](/product/agents).
+ACP is not required to use Dex. Use **terminal + tmux** for native CLIs from the TUI, **ACP** for follow-ups without tmux, or **`dex start --terminal` from a shell** with no tmux at all. See [Agents](/product/agents).
 
 ## Operating systems
 
 Dex is developed on Linux and macOS.
 
-- **macOS** stores Jira tokens in Keychain.
-- **Linux / Windows** stores them in `~/.config/dex/secrets.json` (mode `600`).
-- The TUI `o` key currently shells out to `xdg-open`.
+- Jira tokens live in **Atlassian CLI** (`acli`), not in Dex YAML.
+- The TUI `o` key shells out to `xdg-open` on Linux (macOS uses `open`).
 
 ## What you do *not* need
 

@@ -7,6 +7,7 @@ import { Dex } from "../src/dex";
 import { DexError } from "../src/errors";
 import {
   adfToText,
+  acliLogin,
   DEFAULT_JIRA_SITE,
   groupStatus,
   JiraProvider,
@@ -152,6 +153,31 @@ esac
     expect(calls).toContain("workitem edit --key MCP-1 --yes --summary New title --labels mcp");
     expect(calls).toContain("description-file");
     expect(calls).toContain("workitem transition --key MCP-1 --status In Progress --yes");
+  } finally {
+    process.env.PATH = previous;
+  }
+});
+
+test("acliLogin web OAuth does not pass --site", async () => {
+  const log = join(await tempDir("dex-acli-web-log"), "calls.log");
+  const bin = await fakeAcli(`
+echo "$*" >> ${JSON.stringify(log)}
+if [ "$1" = jira ] && [ "$2" = auth ] && [ "$3" = login ] && [ "$4" = --web ]; then
+  exit 0
+fi
+echo "unexpected $*" >&2
+exit 1
+`);
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous ?? ""}`;
+  try {
+    await acliLogin({
+      site: DEFAULT_JIRA_SITE,
+      web: true,
+    });
+    const calls = await Bun.file(log).text();
+    expect(calls.trim()).toBe("jira auth login --web");
+    expect(calls).not.toContain("--site");
   } finally {
     process.env.PATH = previous;
   }

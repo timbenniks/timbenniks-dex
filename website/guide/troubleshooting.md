@@ -19,10 +19,12 @@ Codes are listed in [Errors](/reference/errors).
 | `PERMISSION_HUMAN` | Take the explicit command (`dex approve`, `dex merge`). `--yes` will not help. |
 | `MERGE_NOT_READY` / still `HUMAN_REVIEW` | `dex approve <task>` at the **current** head SHA. |
 | `APPROVAL_UNBOUND` | Open or refresh the PR so Dex can see `headSha`, then approve again. |
-| Doctor warns about Claude / Jira / `gh` | Expected for demo. Install them only for a [live project](/guide/live-project). |
-| Native agent exits immediately from the TUI | Install `tmux`. Terminal runtime needs it when there is no TTY. |
+| Doctor warns about Claude / Jira / `gh` / tmux | Expected for demo or partial setups. tmux is only for TUI + terminal attach. |
+| `dex auth jira` fails with ACLI flag errors | Web OAuth is `acli jira auth login --web` only (no `--site`). Token login needs `--email` and `--token`. |
+| Native agent exits immediately from the TUI | Install `tmux`, or use `--runtime acp`, or run `dex start --terminal` from a shell. |
 | `SEND_UNSUPPORTED` | Follow-ups are ACP-only. Start with `--runtime acp`. |
-| `TERMINAL_UNAVAILABLE` | No TTY and no tmux. Install tmux or run from a real terminal. |
+| `TERMINAL_UNAVAILABLE` | No TTY and no tmux. Install tmux, use ACP, or run from a real terminal. |
+| `SESSION_NO_TTY` | Terminal session has no tmux target. Install tmux and restart the agent, or open the worktree and run the harness manually. |
 | `AGENT_MISSING` | Put `claude` / `codex` / `pi` / `cursor-agent` on `PATH`, or use `--runtime stub`. |
 | `WORKTREE_COLLISION` | That branch is already checked out elsewhere. Attach to the existing task. |
 | `SESSION_AMBIGUOUS` | Pass a task id: `dex attach MCP-482`. |

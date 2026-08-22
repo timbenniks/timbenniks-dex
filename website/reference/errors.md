@@ -27,7 +27,7 @@ Use the **Why** code at the terminal and in this table. Everyday recovery steps:
 | `JIRA_SITE_MISSING` | Live Jira provider with no site URL. |
 | `JIRA_JQL_MISSING` | Empty queue JQL. |
 | `ACLI_MISSING` | Install [acli](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/). |
-| `JIRA_AUTH` | Run `dex auth jira` or `acli jira auth login --web`. |
+| `JIRA_AUTH` | Run `dex auth jira` or `acli jira auth login --web`. For token login, pass `--email` and `--token` together (with site). |
 | `JIRA_ACLI` | `acli` failed. Check JQL, the issue key, and `acli jira auth status`. |
 | `JIRA_TRANSITION_UNAVAILABLE` | Status name is not a valid transition for that issue. |
 | `GITHUB_GH` | `gh` failed (auth, network, or repo). |
@@ -61,9 +61,9 @@ Use the **Why** code at the terminal and in this table. Everyday recovery steps:
 | --- | --- |
 | `RUNTIME_UNSUPPORTED` | Not `stub`, `terminal`, or `acp`. |
 | `AGENT_MISSING` | Harness binary not on `PATH`. |
-| `TERMINAL_UNAVAILABLE` | No TTY and no tmux. |
+| `TERMINAL_UNAVAILABLE` | TUI + terminal runtime but no tmux. Install tmux, use ACP, or `dex start --terminal` from a shell. |
 | `SESSION_UNKNOWN` / `SESSION_AMBIGUOUS` | Pass a task id. |
-| `SESSION_NO_TTY` | Terminal session has no tmux target to attach. |
+| `SESSION_NO_TTY` | No tmux session to attach. Install tmux and restart, or use ACP / run the harness in the worktree. |
 | `SEND_UNSUPPORTED` | Follow-ups are ACP-only. |
 | `ACP_STDIO` / `ACP_NO_SESSION` / `ACP_HOST` | Agent did not speak ACP, or the keep-alive host is down. |
 | `PERMIT_AMBIGUOUS` | `dex permit` needs exactly one of `--allow` or `--deny`. |

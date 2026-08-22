@@ -56,15 +56,25 @@ Use it to learn the loop. Do not ship product code with it.
 
 ## Terminal
 
-Requires the binary on `PATH` and **tmux** when there is no TTY (the TUI case). Dex:
+Requires the harness binary on `PATH`. **tmux** is required when Dex starts the agent from the **TUI** (no TTY to hand to Claude). Any terminal emulator works (Ghostty, iTerm, WezTerm, etc.) — tmux is a background session manager, not a terminal app. Dex does **not** open new windows for you.
+
+When tmux is available, Dex:
 
 1. writes `.dex/brief.md` in the worktree
 2. creates/replaces a tmux session named `dex:<project>:<task>`
-3. launches `<command> -- <prompt>`
+3. launches `<command> -- <prompt>` inside that session
 
-`dex attach MCP-482` attaches to that tmux session. `dex stop MCP-482` kills it.
+You stay in the Dex cockpit. Open another terminal tab or window and run `dex attach MCP-482` to see Claude. `dex stop MCP-482` kills the session.
 
-`dex send` is **not** supported (`SEND_UNSUPPORTED`). Native CLIs already have their own input. Follow-ups belong on ACP.
+**Without tmux:**
+
+| How you start | What happens |
+| --- | --- |
+| TUI + `--runtime terminal` | Fails with `TERMINAL_UNAVAILABLE` — install tmux or use ACP |
+| Shell + `dex start MCP-482 --terminal` | Claude runs in the **current** terminal (foreground) |
+| TUI + `--runtime acp` | No tmux; see [ACP](#acp) |
+
+`dex send` is **not** supported on terminal runtime (`SEND_UNSUPPORTED`). Native CLIs already have their own input. Follow-ups belong on ACP.
 
 ## ACP
 

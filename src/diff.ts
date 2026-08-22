@@ -112,16 +112,21 @@ export function formatDiff(raw: string, maxLines = 200, highlightIndex?: number)
 
 export function demoDiff(files: string[], title: string) {
   const chunks = files.map((file) => {
-    return [
-      `diff --git a/${file} b/${file}`,
-      `--- a/${file}`,
-      `+++ b/${file}`,
-      "@@ -1,3 +1,6 @@",
+    const body = [
       ` export function handle() {`,
       `-  return null`,
       `+  // ${title}`,
       `+  return { ok: true }`,
       ` }`,
+    ];
+    const oldCount = body.filter((line) => line.startsWith(" ") || line.startsWith("-")).length;
+    const newCount = body.filter((line) => line.startsWith(" ") || line.startsWith("+")).length;
+    return [
+      `diff --git a/${file} b/${file}`,
+      `--- a/${file}`,
+      `+++ b/${file}`,
+      `@@ -1,${oldCount} +1,${newCount} @@`,
+      ...body,
     ].join("\n");
   });
   return chunks.join("\n");

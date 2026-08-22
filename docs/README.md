@@ -6,7 +6,7 @@ The searchable documentation site is VitePress in [`website/`](../website/README
 npm run docs:dev
 ```
 
-These Markdown files are the same material for GitHub browsing. Read them in order if you are new; jump if you already know the loop.
+Root `docs:*` scripts install `website/` dependencies automatically (Bun). You can also work inside `website/` directly — see [`website/README.md`](website/README.md).
 
 | Guide | What it covers |
 | --- | --- |

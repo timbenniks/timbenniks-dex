@@ -13,13 +13,13 @@ bun install
 bun link                 # optional: puts `dex` on PATH
 ```
 
-Without `bun link`, run `bun src/cli.ts` from the repo (same flags). The rest of this guide assumes `dex` is on your PATH.
+Without `bun link`, run `bun src/cli.ts` from the repo (same flags). With `npm run dex`, insert `--` before subcommands: `npm run dex -- init --demo --yes --name "…"`. The rest of this guide assumes `dex` is on your PATH.
 
 ```bash
 dex doctor
 ```
 
-Doctor **warns** when Claude, Jira, or `gh` are missing. That is expected for the demo. Failures are things like a missing Bun or git.
+Doctor **warns** when Claude, Jira, `gh`, or tmux are missing. That is expected for the demo. Failures are things like a missing Bun or git. Subcommands such as `dex doctor` print and **exit** — they do not launch the TUI.
 
 ## Walk the demo
 
@@ -121,7 +121,7 @@ In the repository you actually work in:
 gh auth login
 cd /path/to/your/repo
 dex init
-dex auth jira             # acli OAuth; default site contentstack.atlassian.net
+dex auth jira             # browser OAuth via acli (site chosen in the browser)
 ```
 
 `dex init` without `--demo` writes `work.provider: jira` (backed by `acli`), `jira.site: https://contentstack.atlassian.net`, and `github.provider: gh`. It detects `origin` as the GitHub repo and maps `package.json` scripts (`lint`, `typecheck`, `test`, `test:e2e`) into `tests.commands`.
@@ -133,9 +133,11 @@ dex doctor
 dex tasks
 dex prepare MCP-123                 # readiness score; thin tickets want enrich
 dex prepare MCP-123 --enrich --apply --yes
-dex start MCP-123 --terminal        # Claude in tmux, if installed
-dex attach MCP-123
+dex start MCP-123 --terminal        # native Claude (tmux if started from TUI)
+# open another terminal, then: dex attach MCP-123
 ```
+
+Or skip tmux from the TUI with ACP (`--runtime acp`), or run `dex start MCP-123 --terminal` from a normal shell with no tmux.
 
 Point `jira.queue.jql` in `.dex/project.yaml` at the board you actually use. The default is the current user's unfinished issues.
 
@@ -159,8 +161,9 @@ Config, SQLite, logs, secrets, and worktrees then all live under that directory.
 | `CONFIG_MISSING` | Run `dex init` in the git root. |
 | `PERMISSION_ASK` | Re-run with `--yes`, or confirm in the TUI. |
 | `MERGE_NOT_READY` / still `HUMAN_REVIEW` | `dex approve <task>` at the current head SHA. |
-| Doctor warns about Claude / Jira / `gh` | Expected for demo. Install them only for a live project. |
-| Native agent exits immediately from the TUI | Install `tmux`; terminal runtime needs it when there is no TTY. |
+| Doctor warns about Claude / Jira / `gh` / tmux | Expected for demo or partial setups. tmux is only for TUI + terminal attach. |
+| `dex auth jira` fails with ACLI flag errors | Web OAuth is `acli jira auth login --web` only (no `--site`). Token login needs `--email` and `--token`. |
+| Native agent exits immediately from the TUI | Install tmux, use `--runtime acp`, or run `dex start --terminal` from a shell. |
 | `SEND_UNSUPPORTED` | Follow-ups are ACP-only. Start with `--runtime acp`. |
 | Want a clean slate | `export DEX_HOME=/tmp/dex-fresh` and `dex init --demo --yes`. |
 

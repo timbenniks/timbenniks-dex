@@ -177,8 +177,8 @@ Never put tokens in `.dex/*.yaml`.
 
 | Source | Used for |
 | --- | --- |
-| `dex auth jira` / `acli jira auth login --web` | Live Jira (OAuth) |
-| `dex auth jira --email … --token …` | Live Jira (API token piped into `acli`) |
+| `dex auth jira` / `acli jira auth login --web` | Live Jira (browser OAuth; site chosen in the browser) |
+| `dex auth jira --email … --token …` | Live Jira (API token + site piped into `acli`) |
 | `DEX_JIRA_TOKEN` | Token for the headless login above |
 | `gh auth login` | Live GitHub (`gh` CLI) |
 

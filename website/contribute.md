@@ -37,10 +37,10 @@ bun run build      # .vitepress/dist
 bun run preview
 ```
 
-From the Dex repo root:
+From the Dex repo root (installs website deps automatically):
 
 ```bash
-npm run docs:dev
+npm run docs:dev      # or: bun run docs:dev
 npm run docs:build
 ```
 

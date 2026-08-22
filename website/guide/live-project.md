@@ -2,7 +2,7 @@
 
 Leave the demo fixtures and point Dex at the repository you actually work in.
 
-You need everything in the [live column of prerequisites](/guide/prerequisites): `gh` auth, `acli`, `tmux`, and a harness binary (`claude` by default).
+You need the [live column of prerequisites](/guide/prerequisites): `gh` auth, `acli`, and a harness binary (`claude` by default). **`tmux` is optional** — only for native agents started from the TUI. Use ACP or a plain shell if you prefer not to install it.
 
 ## Initialize in the repo
 
@@ -38,13 +38,15 @@ Dex does not store a Jira token. [Atlassian CLI](https://developer.atlassian.com
 
 ```bash
 dex auth jira
-# same as: acli jira auth login --web --site contentstack.atlassian.net
+# same as: acli jira auth login --web
+# (site is chosen in the browser — do not pass --site on the web flow)
 ```
 
-Headless / CI:
+Headless / CI (uses `--site`, `--email`, and `--token` together):
 
 ```bash
 dex auth jira --email you@example.com --token "$DEX_JIRA_TOKEN"
+# optional: --jira-site https://contentstack.atlassian.net on dex init / in config.yaml
 ```
 
 Tokens never go in `.dex/*.yaml`. `dex doctor` checks `acli` and `acli jira auth status`.
@@ -69,9 +71,14 @@ dex doctor
 dex tasks
 dex prepare MCP-123                    # readiness score
 dex prepare MCP-123 --enrich --apply --yes
-dex start MCP-123 --terminal           # Claude in tmux
-dex attach MCP-123
+dex start MCP-123 --terminal           # native Claude (tmux if started from TUI)
+# open another terminal tab/window, then:
+dex attach MCP-123                     # attaches the tmux session in *that* shell
 ```
+
+Dex does **not** open a terminal window for you. From the TUI, tmux keeps Claude running in the background; you open Ghostty, iTerm, or any emulator yourself and run `dex attach`.
+
+From a normal shell (no TUI), `dex start MCP-123 --terminal` runs Claude in the **current** window — no tmux required.
 
 Thin tickets (low `dex prepare` score) should be enriched before start. The ticket agent **proposes**; `--apply` is how Dex mutates Jira.
 
@@ -90,9 +97,17 @@ dex merge MCP-123
 
 There is no `dex pr` *create* command for live GitHub. The stub runtime opens a **demo** PR. Live agents (or you) open the GitHub PR; Dex **discovers** it via `gh`.
 
-## ACP instead of tmux
+## ACP or tmux
 
-If you want follow-ups and the TUI permission overlay:
+Pick one pattern for live agents from the **TUI**:
+
+| Pattern | Needs tmux? | Attach |
+| --- | --- | --- |
+| **terminal** runtime | Yes (practically) | `dex attach` → tmux pane in your terminal |
+| **acp** runtime | No | TUI overlay + `dex send`; attach shows last activity |
+| **`dex start --terminal` from a shell** | No | Claude runs in that shell (no attach) |
+
+### ACP (no tmux)
 
 ```yaml
 # .dex/project.yaml
