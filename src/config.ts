@@ -443,7 +443,7 @@ export function defaultProjectYaml(input: {
       provider: input.demo ? "demo" : "jira",
     },
     jira: {
-      site: input.jiraSite,
+      site: input.jiraSite ?? (input.demo ? undefined : "https://contentstack.atlassian.net"),
       queue: {
         jql:
           input.jql ??

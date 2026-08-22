@@ -121,10 +121,10 @@ In the repository you actually work in:
 gh auth login
 cd /path/to/your/repo
 dex init
-dex auth jira --site https://your-site.atlassian.net --email you@example.com --token "$JIRA_TOKEN"
+dex auth jira             # acli OAuth; default site contentstack.atlassian.net
 ```
 
-`dex init` without `--demo` writes `work.provider: jira` and `github.provider: gh`, detects `origin` as the GitHub repo, and maps `package.json` scripts (`lint`, `typecheck`, `test`, `test:e2e`) into `tests.commands`.
+`dex init` without `--demo` writes `work.provider: jira` (backed by `acli`), `jira.site: https://contentstack.atlassian.net`, and `github.provider: gh`. It detects `origin` as the GitHub repo and maps `package.json` scripts (`lint`, `typecheck`, `test`, `test:e2e`) into `tests.commands`.
 
 Then:
 

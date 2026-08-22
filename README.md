@@ -54,7 +54,7 @@ GitHub-readable copies: [`docs/guides`](docs/guides). Implementation phase notes
 For a live project you also want:
 
 - `gh` authenticated (`gh auth login`)
-- a Jira API token (`dex auth jira`)
+- [Atlassian CLI](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/) (`acli`) and `dex auth jira`
 - `tmux` so native Claude/Codex sessions survive the TUI
 - the harness binary on `PATH` (`claude`, `codex`, `pi`, or `cursor-agent`)
 
@@ -89,7 +89,7 @@ If there is a TTY, `dex` opens the OpenTUI cockpit. If not (or `DEX_NO_TUI=1`), 
 ```bash
 cd /path/to/your/repo
 dex init                 # interactive, or pass --name / --jira-site / --github
-dex auth jira --site https://your-site.atlassian.net --email you@example.com --token "$JIRA_TOKEN"
+dex auth jira             # acli OAuth; default site contentstack.atlassian.net
 dex doctor
 dex tasks
 dex start                # picks a ready task, or pass MCP-123
@@ -159,7 +159,7 @@ ACP tool prompts appear as an overlay (`y` allow, `n` deny). Full map: [TUI guid
 | `dex sessions` / `attach` / `send` / `permit` / `stop` | Agent sessions |
 | `dex sync` | Refresh Jira + GitHub |
 | `dex history` | Timeline |
-| `dex auth jira` | Store a Jira token (Keychain on macOS) |
+| `dex auth jira` | Log in to Jira through `acli` (browser OAuth, or `--email` / `--token`) |
 
 Omit a target and Dex infers from the current worktree / branch, or opens a selector.
 

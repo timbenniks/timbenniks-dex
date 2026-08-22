@@ -30,7 +30,7 @@ Codes are listed in [Errors](/reference/errors).
 
 ## Demo vs live mix-ups
 
-If `dex tasks` looks empty on a real repo, you probably still have `work.provider: demo` in `.dex/project.yaml`, or Jira JQL matches nothing.
+If `dex tasks` looks empty on a real repo, you probably still have `work.provider: demo` in `.dex/project.yaml`, Jira JQL matches nothing, or `acli jira auth status` is not logged in (`dex auth jira`).
 
 If PRs never appear, check `github.provider` is `gh`, `gh auth status` is clean, and you ran `dex sync`.
 

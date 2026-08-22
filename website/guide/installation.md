@@ -53,7 +53,7 @@ After the first command, Dex creates machine-local files (not in your git repo):
 ~/.config/dex/config.yaml
 ~/.config/dex/projects.yaml
 ~/.config/dex/dex.db
-~/.config/dex/secrets.json      # Linux / Windows
+~/.config/dex/secrets.json      # unused for Jira; acli owns tokens
 ~/.local/state/dex/logs/
 ~/.dex/worktrees/<project>/<task>/
 ```

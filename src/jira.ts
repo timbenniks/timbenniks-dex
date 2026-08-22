@@ -1,36 +1,18 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { LoadedProject } from "./config";
 import { DexError } from "./errors";
+import { runCommand, runInteractive, which } from "./process";
 import type { WorkProvider } from "./providers";
 import type { StatusGroup, WorkItem, WorkItemPatch } from "./types";
+
+export const DEFAULT_JIRA_SITE = "https://contentstack.atlassian.net";
 
 export class JiraProvider implements WorkProvider {
   readonly name = "jira";
 
-  constructor(
-    private readonly project: LoadedProject,
-    private readonly email: string,
-    private readonly token: string,
-  ) {}
-
-  private site() {
-    const site = this.project.config.jira.site?.replace(/\/$/, "") || process.env.DEX_JIRA_SITE;
-    if (!site) {
-      throw new DexError("Jira site is not configured.", {
-        code: "JIRA_SITE_MISSING",
-        hint: "Set jira.site in .dex/project.yaml or run `dex auth jira`.",
-      });
-    }
-    return site.replace(/\/$/, "");
-  }
-
-  private headers() {
-    const auth = Buffer.from(`${this.email}:${this.token}`).toString("base64");
-    return {
-      Authorization: `Basic ${auth}`,
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    };
-  }
+  constructor(private readonly project: LoadedProject) {}
 
   async listWorkItems() {
     const jql = this.project.config.jira.queue.jql.trim();
@@ -40,157 +22,259 @@ export class JiraProvider implements WorkProvider {
         hint: "Set jira.queue.jql in .dex/project.yaml.",
       });
     }
-    const fields = this.project.config.jira.fields.join(",");
-    const issues = await this.search(jql, fields);
-    return issues.map((issue) => this.normalize(issue));
+    const fields = ["key", ...this.project.config.jira.fields].join(",");
+    const raw = await this.acli([
+      "jira",
+      "workitem",
+      "search",
+      "--jql",
+      jql,
+      "--fields",
+      fields,
+      "--limit",
+      "50",
+      "--json",
+    ]);
+    return parseAcliIssues(raw).map((issue) => this.normalize(issue));
   }
 
   async getWorkItem(id: string) {
-    const site = this.site();
-    const response = await fetch(`${site}/rest/api/3/issue/${encodeURIComponent(id)}`, {
-      headers: this.headers(),
-    });
-    if (!response.ok) {
-      throw this.httpError("Could not load Jira issue.", response.status);
+    const raw = await this.acli(["jira", "workitem", "view", id, "--json"]);
+    const [issue] = parseAcliIssues(raw);
+    if (!issue) {
+      throw new DexError(`Could not load Jira issue ${id}.`, {
+        code: "JIRA_ACLI",
+        hint: "Check the key and `acli jira auth status`.",
+      });
     }
-    return this.normalize((await response.json()) as JiraIssue);
+    return this.normalize(issue);
   }
 
   async comment(id: string, body: string) {
-    const site = this.site();
-    const response = await fetch(`${site}/rest/api/3/issue/${encodeURIComponent(id)}/comment`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({
-        body: {
-          type: "doc",
-          version: 1,
-          content: [{ type: "paragraph", content: [{ type: "text", text: body }] }],
-        },
-      }),
-    });
-    if (!response.ok) throw this.httpError("Could not comment on Jira issue.", response.status);
+    await this.acli(["jira", "workitem", "comment", "create", "--key", id, "--body", body]);
   }
 
   async update(id: string, patch: WorkItemPatch) {
-    const fields: Record<string, unknown> = {};
-    if (patch.title) fields.summary = patch.title;
+    const args = ["jira", "workitem", "edit", "--key", id, "--yes"];
+    if (patch.title) args.push("--summary", patch.title);
+    if (patch.labels) args.push("--labels", patch.labels.join(","));
+    let scratch: string | undefined;
     if (patch.description) {
-      fields.description = {
-        type: "doc",
-        version: 1,
-        content: [{ type: "paragraph", content: [{ type: "text", text: patch.description }] }],
-      };
+      scratch = await mkdtemp(join(tmpdir(), "dex-jira-"));
+      const file = join(scratch, "description.md");
+      await writeFile(file, patch.description, "utf8");
+      args.push("--description-file", file);
     }
-    const site = this.site();
-    const response = await fetch(`${site}/rest/api/3/issue/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      headers: this.headers(),
-      body: JSON.stringify({ fields }),
-    });
-    if (!response.ok) throw this.httpError("Could not update Jira issue.", response.status);
+    try {
+      await this.acli(args);
+    } finally {
+      if (scratch) await rm(scratch, { recursive: true, force: true });
+    }
   }
 
   async transition(id: string, state: string) {
-    const site = this.site();
-    const transitions = await fetch(
-      `${site}/rest/api/3/issue/${encodeURIComponent(id)}/transitions`,
-      {
-        headers: this.headers(),
-      },
-    );
-    if (!transitions.ok)
-      throw this.httpError("Could not list Jira transitions.", transitions.status);
-    const payload = (await transitions.json()) as {
-      transitions: Array<{ id: string; name: string }>;
-    };
-    const match = payload.transitions.find(
-      (item) => item.name.toLowerCase() === state.toLowerCase(),
-    );
-    if (!match) {
-      throw new DexError(`Jira transition "${state}" is not available for ${id}.`, {
-        code: "JIRA_TRANSITION_UNAVAILABLE",
-        hint: `Available: ${payload.transitions.map((item) => item.name).join(", ") || "none"}`,
-      });
-    }
-    const response = await fetch(`${site}/rest/api/3/issue/${encodeURIComponent(id)}/transitions`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({ transition: { id: match.id } }),
-    });
-    if (!response.ok) throw this.httpError("Could not transition Jira issue.", response.status);
+    await this.acli(["jira", "workitem", "transition", "--key", id, "--status", state, "--yes"]);
   }
 
-  private async search(jql: string, fields: string) {
-    const site = this.site();
-    const newest = await fetch(
-      `${site}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=${encodeURIComponent(fields)}&maxResults=50`,
-      { headers: this.headers() },
+  private site() {
+    return (
+      this.project.config.jira.site?.trim() ||
+      process.env.DEX_JIRA_SITE?.trim() ||
+      DEFAULT_JIRA_SITE
     );
-    if (newest.ok) {
-      const payload = (await newest.json()) as { issues: JiraIssue[] };
-      return payload.issues ?? [];
-    }
-    const legacy = await fetch(`${site}/rest/api/3/search`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({ jql, fields: fields.split(","), maxResults: 50 }),
-    });
-    if (!legacy.ok)
-      throw this.httpError("Jira search failed. Check the JQL and credentials.", legacy.status);
-    const payload = (await legacy.json()) as { issues: JiraIssue[] };
-    return payload.issues ?? [];
   }
 
-  private normalize(issue: JiraIssue): WorkItem {
-    const status = issue.fields.status?.name ?? "Unknown";
+  private normalize(issue: AcliIssue): WorkItem {
+    const fields = issue.fields ?? {};
+    const key = issue.key ?? stringField(fields.key) ?? "UNKNOWN";
+    const status = statusName(issue.status ?? fields.status);
     return {
-      id: issue.key,
+      id: key,
       provider: "jira",
-      title: issue.fields.summary ?? issue.key,
-      description: adfToText(issue.fields.description),
+      title: issue.summary ?? stringField(fields.summary) ?? key,
+      description: adfToText(issue.description ?? fields.description),
       status,
       statusGroup: groupStatus(status, this.project.config.jira.status_groups),
-      priority: issue.fields.priority?.name,
-      assignee: issue.fields.assignee
-        ? {
-            id: issue.fields.assignee.accountId ?? issue.fields.assignee.displayName,
-            name: issue.fields.assignee.displayName,
-          }
-        : undefined,
-      labels: issue.fields.labels ?? [],
-      url: `${this.site()}/browse/${issue.key}`,
-      updatedAt: issue.fields.updated,
-      createdAt: issue.fields.created,
+      priority: named(issue.priority ?? fields.priority),
+      assignee: assigneeFrom(issue.assignee ?? fields.assignee),
+      labels: labelsFrom(issue.labels ?? fields.labels),
+      url: `${jiraBrowseBase(this.site())}/browse/${key}`,
+      updatedAt: issue.updated ?? stringField(fields.updated),
+      createdAt: issue.created ?? stringField(fields.created),
       raw: issue,
     };
   }
 
-  private httpError(message: string, status: number) {
-    return new DexError(message, {
-      code: status === 401 || status === 403 ? "JIRA_AUTH" : "JIRA_HTTP",
-      hint:
-        status === 401 || status === 403
-          ? "Run `dex auth jira` and confirm the API token still works."
-          : "Check the Jira site, JQL, and network, then retry with `dex sync`.",
-      retryable: status >= 500,
+  private async acli(args: string[]) {
+    const result = await runCommand("acli", args, { reject: false, timeoutMs: 20_000 });
+    if (result.exitCode === 0) return result.stdout;
+    const stderr = `${result.stderr}\n${result.stdout}`.toLowerCase();
+    const auth = /auth|login|unauthor|401|403|not authenticated/.test(stderr);
+    throw new DexError("Jira ACLI request failed.", {
+      code: auth ? "JIRA_AUTH" : "JIRA_ACLI",
+      hint: auth
+        ? "Run `dex auth jira` (or `acli jira auth login --web`) and `dex doctor`."
+        : result.stderr || result.stdout || "Check `acli jira auth status` and the JQL.",
+      retryable: !auth,
     });
   }
 }
 
-type JiraIssue = {
-  key: string;
-  fields: {
-    summary?: string;
-    description?: unknown;
-    status?: { name: string };
-    priority?: { name: string };
-    assignee?: { accountId?: string; displayName: string };
-    labels?: string[];
-    updated?: string;
-    created?: string;
+export async function requireAcli() {
+  if (await which("acli")) return;
+  throw new DexError("Atlassian CLI (acli) is not on PATH.", {
+    code: "ACLI_MISSING",
+    hint: "Install acli, then run `dex auth jira`. See https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/",
+  });
+}
+
+export async function acliLogin(input: {
+  site: string;
+  email?: string;
+  token?: string;
+  web?: boolean;
+}) {
+  await requireAcli();
+  const host = jiraHost(input.site);
+  if (input.web || !input.token) {
+    const args = ["jira", "auth", "login", "--web"];
+    if (host) args.push("--site", host);
+    const code = await runInteractive("acli", args);
+    if (code !== 0) {
+      throw new DexError("Jira ACLI login failed.", {
+        code: "JIRA_AUTH",
+        hint: "Retry `dex auth jira` or `acli jira auth login --web`.",
+      });
+    }
+    return;
+  }
+  if (!input.email) {
+    throw new DexError("Jira email is required for token login.", {
+      code: "JIRA_AUTH",
+      hint: "Pass --email or use `dex auth jira --web`.",
+    });
+  }
+  const result = await runCommand(
+    "acli",
+    ["jira", "auth", "login", "--site", host, "--email", input.email, "--token"],
+    { input: `${input.token}\n`, reject: false, timeoutMs: 20_000 },
+  );
+  if (result.exitCode !== 0) {
+    throw new DexError("Jira ACLI token login failed.", {
+      code: "JIRA_AUTH",
+      hint: result.stderr || "Check the site, email, and API token.",
+    });
+  }
+}
+
+export async function acliAuthStatus() {
+  const result = await runCommand("acli", ["jira", "auth", "status"], {
+    reject: false,
+    timeoutMs: 8_000,
+  });
+  return {
+    ok: result.exitCode === 0,
+    detail: result.stdout.trim() || result.stderr.trim() || "acli jira auth status",
+    email: extractEmail(result.stdout) ?? extractEmail(result.stderr),
+    site: extractSite(result.stdout) ?? extractSite(result.stderr),
   };
+}
+
+export function jiraHost(site: string) {
+  return site.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
+export function jiraBrowseBase(site: string) {
+  const host = jiraHost(site);
+  return host ? `https://${host}` : DEFAULT_JIRA_SITE;
+}
+
+export function parseAcliIssues(raw: string): AcliIssue[] {
+  const parsed = parseJsonPayload(raw);
+  if (parsed == null) return [];
+  if (Array.isArray(parsed)) return parsed as AcliIssue[];
+  if (typeof parsed !== "object") return [];
+  const record = parsed as { issues?: AcliIssue[]; values?: AcliIssue[] };
+  if (Array.isArray(record.issues)) return record.issues;
+  if (Array.isArray(record.values)) return record.values;
+  if ("key" in parsed || "fields" in parsed || "summary" in parsed) return [parsed as AcliIssue];
+  return [];
+}
+
+function parseJsonPayload(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const start = trimmed.search(/[[{]/);
+    if (start < 0) return undefined;
+    try {
+      return JSON.parse(trimmed.slice(start));
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+export type AcliIssue = {
+  key?: string;
+  summary?: string;
+  description?: unknown;
+  status?: unknown;
+  priority?: unknown;
+  assignee?: unknown;
+  labels?: unknown;
+  updated?: string;
+  created?: string;
+  fields?: Record<string, unknown>;
 };
+
+function stringField(value: unknown) {
+  return typeof value === "string" ? value : undefined;
+}
+
+function named(value: unknown) {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object" && "name" in value) {
+    const name = (value as { name?: unknown }).name;
+    if (typeof name === "string") return name;
+  }
+  return undefined;
+}
+
+function statusName(value: unknown) {
+  return named(value) ?? "Unknown";
+}
+
+function assigneeFrom(value: unknown): WorkItem["assignee"] {
+  if (!value) return undefined;
+  if (typeof value === "string") return { id: value, name: value };
+  if (typeof value !== "object") return undefined;
+  const row = value as { accountId?: string; displayName?: string; email?: string; name?: string };
+  const name = row.displayName ?? row.name ?? row.email;
+  if (!name) return undefined;
+  return { id: row.accountId ?? name, name };
+}
+
+function labelsFrom(value: unknown) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === "string")
+    return value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  return [];
+}
+
+function extractEmail(text: string) {
+  return text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0];
+}
+
+function extractSite(text: string) {
+  return text.match(/[a-z0-9-]+\.atlassian\.net/i)?.[0];
+}
 
 export function groupStatus(
   status: string,

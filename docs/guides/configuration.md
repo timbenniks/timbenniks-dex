@@ -13,7 +13,7 @@ Dex splits config into **project** (checked in with the repo), **workflow** (per
   config.yaml         # theme, default agent
   projects.yaml       # registered project roots
   dex.db              # SQLite
-  secrets.json        # Linux/Windows tokens (mode 600)
+  secrets.json        # unused for Jira; acli owns tokens
 
 ~/.local/state/dex/logs/
 ~/.dex/worktrees/<project-id>/<task-id>/
@@ -40,7 +40,7 @@ github:
 work:
   provider: jira                  # jira | demo
 jira:
-  site: https://example.atlassian.net
+  site: https://contentstack.atlassian.net
   queue:
     jql: assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, updated DESC
   fields: [summary, status, priority, assignee, labels, description]
@@ -165,11 +165,11 @@ defaults:
   runtime: terminal
 # last_project_id: mcp-profile-hub
 # jira:
-#   site: https://example.atlassian.net
+#   site: https://contentstack.atlassian.net
 #   email: you@example.com
 ```
 
-`dex auth jira` stores the site/email here and the token in the credential store (macOS Keychain, or `secrets.json` elsewhere). Restart the TUI after changing theme.
+`dex auth jira` records the site/email here after `acli` login. Tokens stay in Atlassian CLI. Restart the TUI after changing theme.
 
 ## Credentials
 
@@ -177,11 +177,12 @@ Never put tokens in `.dex/*.yaml`.
 
 | Source | Used for |
 | --- | --- |
-| `dex auth jira --site … --email … --token …` | Live Jira REST |
-| `DEX_JIRA_TOKEN` | Overrides the stored Jira token |
+| `dex auth jira` / `acli jira auth login --web` | Live Jira (OAuth) |
+| `dex auth jira --email … --token …` | Live Jira (API token piped into `acli`) |
+| `DEX_JIRA_TOKEN` | Token for the headless login above |
 | `gh auth login` | Live GitHub (`gh` CLI) |
 
-On Linux/Windows the file store is `secrets.json` with mode `600`. `dex doctor` warns when Jira or `gh` is missing; that is expected for `--demo`.
+`dex doctor` warns when `acli` / Jira auth or `gh` is missing; that is expected for `--demo`.
 
 ## Environment
 
@@ -193,7 +194,9 @@ On Linux/Windows the file store is `secrets.json` with mode `600`. `dex doctor` 
 | `DEX_NO_TUI=1` | Text dashboard instead of OpenTUI |
 | `DEX_ACP_STUB=1` | File-only ACP handshake; no keep-alive socket |
 | `DEX_DEBUG=1` | Debug logs under the logs directory |
-| `DEX_JIRA_TOKEN` | Jira API token without `dex auth` |
+| `DEX_JIRA_SITE` | Override browse URL / login site (default `https://contentstack.atlassian.net`) |
+| `DEX_JIRA_EMAIL` | Email for headless `dex auth jira --token` |
+| `DEX_JIRA_TOKEN` | API token piped into `acli jira auth login --token` |
 | `XDG_CONFIG_HOME` / `XDG_STATE_HOME` | Standard path overrides when `DEX_HOME` is unset |
 
 TUI start/fix pass `yes` for workflow `ask` actions but **`autoAllow: false`**, so ACP tool prompts still appear in the overlay.

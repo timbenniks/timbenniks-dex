@@ -75,9 +75,3 @@ export function createCredentialStore(secretsFile: string): CredentialStore {
   if (platform() === "darwin") return new MacosKeychainStore();
   return new FileCredentialStore(secretsFile);
 }
-
-export async function resolveJiraToken(store: CredentialStore, site: string, email: string) {
-  const fromEnv = process.env.DEX_JIRA_TOKEN?.trim();
-  if (fromEnv) return fromEnv;
-  return await store.get("dex.jira", `${site}::${email}`);
-}

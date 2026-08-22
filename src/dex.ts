@@ -17,14 +17,21 @@ import {
   saveProjectsFile,
   writeYaml,
 } from "./config";
-import { type CredentialStore, createCredentialStore, resolveJiraToken } from "./credentials";
+import { type CredentialStore, createCredentialStore } from "./credentials";
 import { type DexDb, id, now, openDb } from "./db";
 import { DemoGithubProvider, DemoWorkProvider } from "./demo";
 import { loadAgentProposal, proposalToPatch, proposeEnrichment, verifyAcceptance } from "./enrich";
 import { DexError } from "./errors";
 import { findGitRoot, GitCli } from "./git";
 import { extractWorkItemIds, GithubProvider } from "./github";
-import { JiraProvider } from "./jira";
+import {
+  acliAuthStatus,
+  acliLogin,
+  DEFAULT_JIRA_SITE,
+  JiraProvider,
+  jiraBrowseBase,
+  requireAcli,
+} from "./jira";
 import { Logger } from "./log";
 import { type DexPaths, resolvePaths } from "./paths";
 import { maybeJoke } from "./personality";
@@ -111,7 +118,8 @@ export class Dex {
       id: projectId,
       root: gitRoot,
       githubRepo,
-      jiraSite: input.jiraSite ?? this.global.jira?.site,
+      jiraSite:
+        input.jiraSite ?? this.global.jira?.site ?? (input.demo ? undefined : DEFAULT_JIRA_SITE),
       jql: input.jql,
       demo: input.demo,
       tests,
@@ -231,28 +239,30 @@ export class Dex {
   }
 
   private async jiraProvider(project: LoadedProject) {
-    const site = project.config.jira.site ?? this.global.jira?.site ?? process.env.DEX_JIRA_SITE;
-    const email = this.global.jira?.email ?? process.env.DEX_JIRA_EMAIL;
-    if (!site || !email) {
+    await requireAcli();
+    const status = await acliAuthStatus();
+    if (!status.ok) {
       throw new DexError("Jira is not authenticated.", {
         code: "JIRA_AUTH",
-        hint: "Run `dex auth jira` or set DEX_JIRA_SITE / DEX_JIRA_EMAIL / DEX_JIRA_TOKEN.",
+        hint: "Run `dex auth jira` or `acli jira auth login --web`.",
       });
     }
-    const token = await resolveJiraToken(this.credentials, site, email);
-    if (!token) {
-      throw new DexError("No Jira API token stored.", {
-        code: "JIRA_TOKEN_MISSING",
-        hint: "Run `dex auth jira`.",
-      });
-    }
-    return new JiraProvider(project, email, token);
+    return new JiraProvider(project);
   }
 
-  async authJira(input: { site: string; email: string; token: string }) {
-    const site = input.site.replace(/\/$/, "");
-    await this.credentials.set("dex.jira", `${site}::${input.email}`, input.token);
-    this.global.jira = { site, email: input.email };
+  async authJira(input: { site?: string; email?: string; token?: string; web?: boolean }) {
+    const site = jiraBrowseBase(input.site ?? this.global.jira?.site ?? DEFAULT_JIRA_SITE);
+    await acliLogin({
+      site,
+      email: input.email ?? this.global.jira?.email ?? process.env.DEX_JIRA_EMAIL,
+      token: input.token,
+      web: input.web,
+    });
+    const status = await acliAuthStatus();
+    this.global.jira = {
+      site: status.site ? jiraBrowseBase(status.site) : site,
+      email: status.email ?? input.email,
+    };
     await saveGlobalConfig(this.paths, this.global);
   }
 
