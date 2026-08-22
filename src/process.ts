@@ -123,6 +123,23 @@ export async function runCommand(
   });
 }
 
+export async function runInteractive(
+  command: string,
+  args: string[] = [],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<number> {
+  const cwd = options.cwd ?? process.cwd();
+  return await new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...process.env, ...options.env },
+      stdio: "inherit",
+    });
+    child.on("error", reject);
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+}
+
 export async function which(command: string): Promise<string | null> {
   const result = await runCommand("bash", ["-lc", `command -v ${command}`], { reject: false });
   if (result.exitCode !== 0 || !result.stdout.trim()) return null;

@@ -26,7 +26,9 @@ Use the **Why** code at the terminal and in this table. Everyday recovery steps:
 | --- | --- |
 | `JIRA_SITE_MISSING` | Live Jira provider with no site URL. |
 | `JIRA_JQL_MISSING` | Empty queue JQL. |
-| `JIRA_AUTH` / `JIRA_TOKEN_MISSING` | Run `dex auth jira` or set `DEX_JIRA_TOKEN`. |
+| `ACLI_MISSING` | Install [acli](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/). |
+| `JIRA_AUTH` | Run `dex auth jira` or `acli jira auth login --web`. |
+| `JIRA_ACLI` | `acli` failed. Check JQL, the issue key, and `acli jira auth status`. |
 | `JIRA_TRANSITION_UNAVAILABLE` | Status name is not a valid transition for that issue. |
 | `GITHUB_GH` | `gh` failed (auth, network, or repo). |
 | `WORKTREE_COLLISION` | Branch already checked out in another worktree. |

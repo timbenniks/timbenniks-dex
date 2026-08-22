@@ -31,16 +31,17 @@ Add these when you leave `--demo` and point Dex at a real repo.
 | Tool | Why |
 | --- | --- |
 | [`gh`](https://cli.github.com) authenticated | Discover PRs, checks, review comments, merge |
-| Jira API token | Queue + transitions (`dex auth jira`) |
+| [Atlassian CLI](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/) (`acli`) | Live Jira queue, edits, comments, transitions |
 | `tmux` | Native Claude/Codex/Pi sessions that survive the TUI |
 | A harness on `PATH` | `claude`, `codex`, `pi`, or `cursor-agent` |
 
 ```bash
 gh auth login
-# then: dex auth jira --site https://your-site.atlassian.net --email you@example.com --token "$JIRA_TOKEN"
+# brew install acli   # or the Linux package — then:
+dex auth jira         # browser OAuth against contentstack.atlassian.net
 ```
 
-`dex doctor` **warns** when Claude, Jira, or `gh` are missing. That is expected for the demo. It fails only on hard problems such as a missing Bun or git.
+`dex doctor` **warns** when Claude, `acli`, or `gh` are missing. That is expected for the demo. It fails only on hard problems such as a missing Bun or git.
 
 ## Optional / ACP
 

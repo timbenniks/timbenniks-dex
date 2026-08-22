@@ -2,7 +2,7 @@
 
 Leave the demo fixtures and point Dex at the repository you actually work in.
 
-You need everything in the [live column of prerequisites](/guide/prerequisites): `gh` auth, a Jira token, `tmux`, and a harness binary (`claude` by default).
+You need everything in the [live column of prerequisites](/guide/prerequisites): `gh` auth, `acli`, `tmux`, and a harness binary (`claude` by default).
 
 ## Initialize in the repo
 
@@ -18,31 +18,36 @@ Non-interactive:
 
 ```bash
 dex init --yes --name "My App" \
-  --jira-site https://your-site.atlassian.net \
+  --jira-site https://contentstack.atlassian.net \
   --github your-org/your-repo \
   --jql "project = MCP AND statusCategory != Done"
 ```
 
 Live init writes:
 
-- `work.provider: jira`
+- `work.provider: jira` (Dex shells out to `acli`, not REST)
+- `jira.site: https://contentstack.atlassian.net` unless you pass `--jira-site`
 - `github.provider: gh`
 - agent `runtime: terminal` / `agent: claude`
 - `tests.commands` from `package.json` scripts (`lint`, `typecheck`, `test` → `unit`, `test:e2e` → `e2e`)
 - GitHub repo from `origin` when you omit `--github`
 
-## Store a Jira token
+## Log in to Jira
+
+Dex does not store a Jira token. [Atlassian CLI](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/) does.
 
 ```bash
-dex auth jira \
-  --site https://your-site.atlassian.net \
-  --email you@example.com \
-  --token "$JIRA_TOKEN"
+dex auth jira
+# same as: acli jira auth login --web --site contentstack.atlassian.net
 ```
 
-Or set `DEX_JIRA_TOKEN` in the environment. Tokens never go in `.dex/*.yaml`.
+Headless / CI:
 
-macOS uses Keychain. Linux/Windows uses `~/.config/dex/secrets.json` (mode `600`).
+```bash
+dex auth jira --email you@example.com --token "$DEX_JIRA_TOKEN"
+```
+
+Tokens never go in `.dex/*.yaml`. `dex doctor` checks `acli` and `acli jira auth status`.
 
 ## Tune the queue
 

@@ -43,17 +43,33 @@ export async function doctor(dex: Dex, cwd = dex.cwd) {
     });
   }
 
-  const jira =
-    Boolean(dex.global.jira?.site && dex.global.jira?.email) || Boolean(process.env.DEX_JIRA_TOKEN);
+  const acli = await which("acli");
   checks.push({
-    id: "jira",
-    label: "Jira",
-    ok: jira,
-    warning: !jira,
-    detail: jira
-      ? (dex.global.jira?.site ?? "env token")
-      : "run dex auth jira (or use demo provider)",
+    id: "acli",
+    label: "acli",
+    ok: Boolean(acli),
+    warning: !acli,
+    detail: acli ?? "not on PATH; live Jira needs Atlassian CLI",
   });
+  if (acli) {
+    const { acliAuthStatus } = await import("./jira");
+    const status = await acliAuthStatus();
+    checks.push({
+      id: "jira-auth",
+      label: "Jira authenticated",
+      ok: status.ok,
+      warning: !status.ok,
+      detail: status.ok ? (status.site ?? status.detail) : "run dex auth jira",
+    });
+  } else {
+    checks.push({
+      id: "jira-auth",
+      label: "Jira authenticated",
+      ok: false,
+      warning: true,
+      detail: "install acli, then dex auth jira (or use demo provider)",
+    });
+  }
 
   const claude = await which("claude");
   checks.push({

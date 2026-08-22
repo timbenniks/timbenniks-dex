@@ -10,7 +10,9 @@ Dex reads these variables. None of them belong in committed YAML.
 | `DEX_NO_TUI=1` | Text dashboard instead of OpenTUI |
 | `DEX_ACP_STUB=1` | File-only ACP handshake; no keep-alive socket |
 | `DEX_DEBUG=1` | Debug logs under the logs directory |
-| `DEX_JIRA_TOKEN` | Jira API token without `dex auth` |
+| `DEX_JIRA_SITE` | Override browse URL / login site (default `https://contentstack.atlassian.net`) |
+| `DEX_JIRA_EMAIL` | Email for headless `dex auth jira --token` |
+| `DEX_JIRA_TOKEN` | API token piped into `acli jira auth login --token` |
 | `XDG_CONFIG_HOME` | Config dir parent when `DEX_HOME` is unset (default `~/.config`) |
 | `XDG_STATE_HOME` | Logs parent when `DEX_HOME` is unset (default `~/.local/state`) |
 

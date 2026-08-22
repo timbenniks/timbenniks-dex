@@ -93,7 +93,8 @@ const init = defineCommand({
         if (!demo) {
           const site = await prompts.text({
             message: "Jira site",
-            placeholder: "https://example.atlassian.net",
+            placeholder: "https://contentstack.atlassian.net",
+            initialValue: "https://contentstack.atlassian.net",
           });
           if (!prompts.isCancel(site) && site) jiraSite = String(site);
         }
@@ -513,27 +514,42 @@ const auth = defineCommand({
   meta: { name: "auth", description: "Manage credentials" },
   subCommands: {
     jira: defineCommand({
-      meta: { name: "jira", description: "Store a Jira API token" },
+      meta: { name: "jira", description: "Log in to Jira via Atlassian CLI (acli)" },
       args: {
-        site: { type: "string", description: "https://your-site.atlassian.net", required: true },
-        email: { type: "string", description: "Atlassian account email", required: true },
+        site: {
+          type: "string",
+          description: "Atlassian site (default contentstack.atlassian.net)",
+        },
+        email: { type: "string", description: "Atlassian account email (token login)" },
         token: { type: "string", description: "API token (or set DEX_JIRA_TOKEN)" },
+        web: {
+          type: "boolean",
+          description: "OAuth in the browser (default when no token is passed)",
+          default: false,
+        },
       },
       async run({ args }) {
         const token = args.token || process.env.DEX_JIRA_TOKEN;
-        if (!token)
-          throw new DexError("Pass --token or set DEX_JIRA_TOKEN.", { code: "JIRA_TOKEN_MISSING" });
+        const web = args.web || !token;
+        if (!web && !args.email) {
+          throw new DexError("Pass --email with --token, or use --web.", { code: "JIRA_AUTH" });
+        }
         await withDex({}, async (dex) => {
-          await dex.authJira({ site: args.site, email: args.email, token });
+          await dex.authJira({
+            site: args.site,
+            email: args.email,
+            token: web ? undefined : token,
+            web,
+          });
           console.log("Connected.");
-          console.log("Authentication successful.");
-          console.log("Nobody tell OAuth.");
+          console.log("Jira is authenticated through acli.");
         });
       },
     }),
   },
   run() {
-    console.log("dex auth jira --site <url> --email <email> --token <token>");
+    console.log("dex auth jira                  # browser OAuth via acli");
+    console.log("dex auth jira --email you@x.com --token $DEX_JIRA_TOKEN");
   },
 });
 

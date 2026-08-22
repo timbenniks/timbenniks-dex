@@ -19,7 +19,8 @@ Positional targets are usually a **task id** (`MCP-482`). `dex pr`, `dex diff`, 
 | `dex init --demo --yes --name "MCP Profile Hub"` | Demo Jira/GitHub fixtures, stub agents. |
 | `dex init --jira-site <url> --jql "…" --github owner/repo` | Non-interactive live flags. |
 | `dex doctor` | Bun, git, `gh` auth, Jira, Claude/Codex/tmux, project config. Missing harnesses are warnings. |
-| `dex auth jira --site <url> --email <email> --token <token>` | Store a Jira token (or set `DEX_JIRA_TOKEN`). |
+| `dex auth jira` | Browser OAuth via `acli` (default site `contentstack.atlassian.net`). |
+| `dex auth jira --email <email> --token <token>` | Headless ACLI token login. |
 | `dex config` | Resolved paths: config, db, logs, worktrees. |
 | `dex projects` | Registered project roots. |
 | `dex project [id]` | Current project (providers, root). |
