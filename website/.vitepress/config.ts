@@ -3,7 +3,6 @@ import { defineConfig } from "vitepress";
 const nav = [
   { text: "Guide", link: "/guide/what-is-dex", activeMatch: "/guide/" },
   { text: "Concepts", link: "/concepts/how-it-works", activeMatch: "/concepts/" },
-  { text: "TUI", link: "/product/tui", activeMatch: "/product/" },
   { text: "Reference", link: "/reference/cli", activeMatch: "/reference/" },
 ];
 
@@ -15,23 +14,12 @@ const sidebar = [
       { text: "Prerequisites", link: "/guide/prerequisites" },
       { text: "Installation", link: "/guide/installation" },
       { text: "Getting started", link: "/guide/getting-started" },
-      { text: "First live project", link: "/guide/live-project" },
+      { text: "Live project", link: "/guide/live-project" },
     ],
   },
   {
     text: "Concepts",
-    items: [
-      { text: "How it works", link: "/concepts/how-it-works" },
-      { text: "State and evidence", link: "/concepts/state" },
-      { text: "Permissions and gates", link: "/concepts/permissions" },
-    ],
-  },
-  {
-    text: "Product",
-    items: [
-      { text: "TUI cockpit", link: "/product/tui" },
-      { text: "Agents and runtimes", link: "/product/agents" },
-    ],
+    items: [{ text: "How it works", link: "/concepts/how-it-works" }],
   },
   {
     text: "Reference",
@@ -53,7 +41,7 @@ const sidebar = [
 
 export default defineConfig({
   title: "Dex",
-  description: "Local-first AI engineering orchestration for the terminal.",
+  description: "Discovery playbook and local memory for local coding agents.",
   lang: "en-US",
   cleanUrls: true,
   lastUpdated: true,
@@ -77,7 +65,7 @@ export default defineConfig({
       text: "Edit this page on GitHub",
     },
     footer: {
-      message: "Agents execute. Dex coordinates.",
+      message: "Agents execute. Dex remembers.",
       copyright: "MIT · local-first",
     },
   },

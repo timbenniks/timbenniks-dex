@@ -1,182 +1,197 @@
 # Dex
 
-Local-first AI engineering orchestration for the terminal.
+Local memory for a Jira Product Discovery board.
 
-Dex is not a coding agent. Agents write the code. Dex runs the rest of the loop: Jira, git worktrees, native harnesses, tests, pull requests, CI, review, and the human gate before merge.
+Claude and Codex can already talk to Atlassian. What they drop is the query you always run, the Confluence space, the `Implements` link, who claimed which subtask, and whether they should create an epic or wait. Dex keeps that locally. It recommends options. You decide. The agent writes Jira and Confluence, then records what happened.
+
+Dex does not spawn agents. It never calls `acli`, Jira, or Confluence.
 
 ```text
-Jira task → readiness → worktree → agent → tests → PR → review → fix → human → merge
+Discovery idea → PRD / TRD → epic → subtask → branch from main
 ```
 
-The TUI is the product. The CLI is the same workflow without a TTY.
+Bare `dex` is a menu. Agents should prefer `dex mcp`. The CLI is the same verbs with flags and `--json`. `dex help` is the map. `dex serve` is a localhost board of the cache.
 
-## Why Dex exists
+## Install
 
-Coding agents are good at changing files. They are worse at knowing *which* ticket to take, whether the ticket is even agent-ready, where the worktree lives, whether CI is red, and whether a human has actually approved the PR.
-
-Dex coordinates. It:
-
-- pulls a Jira-shaped queue (live Jira, or a built-in demo)
-- scores tickets for agent-readiness and can enrich thin ones
-- creates an isolated worktree and branch per task
-- launches Claude, Codex, Pi, Cursor Agent, or a stub runtime
-- records tests as evidence
-- discovers the PR, CI, and review comments
-- recommends the next action from that evidence
-- refuses to merge until the configured gates, including human approval, are green
-
-State is **derived**, not a field you set. If CI is red, the task is fixing. If gates are green and you have not approved, it is human review.
-
-## Documentation
-
-The full site (prerequisites, install, getting started, TUI, agents, CLI) is VitePress in [`website/`](website/):
-
-```bash
-npm run docs:dev          # http://localhost:5173 (auto-installs website deps)
-```
-
-GitHub-readable copies: [`docs/guides`](docs/guides). Implementation phase notes: [`docs/phases/README.md`](docs/phases/README.md).
-
-| Guide | Start here if you want to… |
-| --- | --- |
-| [Getting started](docs/guides/getting-started.md) | Install Dex and walk the demo workflow |
-| [How it works](docs/guides/how-it-works.md) | Understand state, evidence, and who mutates what |
-| [TUI](docs/guides/tui.md) | Drive Dex from the cockpit |
-| [Agents](docs/guides/agents.md) | Choose stub, terminal, or ACP |
-| [Configuration](docs/guides/configuration.md) | Project YAML, permissions, credentials |
-| [CLI](docs/guides/cli.md) | Command reference |
-
-## Requirements
-
-- [Bun](https://bun.sh) 1.1+
-- `git`
-
-For a live project you also want:
-
-- `gh` authenticated (`gh auth login`)
-- [Atlassian CLI](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/) (`acli`) and `dex auth jira`
-- a harness binary on `PATH` (`claude`, `codex`, `pi`, or `cursor-agent`)
-
-Optional, depending on workflow:
-
-- **`tmux`** — only if you start **native** agents (`--runtime terminal`) from the **TUI** and want `dex attach` to a background session. Not required for demo, stub, ACP, or `dex start --terminal` from a normal shell. See [Agents](docs/guides/agents.md#terminal).
-
-The **stub** runtime proves the whole loop without any of those.
-
-## Five-minute demo
-
-The demo provider ships MCP Profile Hub fixtures so you can run Dex without Jira or GitHub credentials.
+Needs [Node.js](https://nodejs.org) 22.18 or newer and `git`. No native modules: SQLite comes from `node:sqlite`.
 
 ```bash
 git clone https://github.com/timbenniks/timbenniks-dex.git
 cd timbenniks-dex
-bun install
-bun link                 # optional: puts `dex` on PATH
-
-dex init --demo --yes --name "MCP Profile Hub"
-dex doctor
-dex tasks
-dex start MCP-482 --runtime stub --yes
-dex test MCP-482
-dex status MCP-482
-dex next
-dex
+npm install
+npm link
 ```
 
-`MCP-482` is a ready ticket (profile discovery). `MCP-469` is already in review with a failing E2E and open comments — `dex fix MCP-469 --runtime stub --yes` walks that path.
+`npm install` builds `dist/`. `npm link` puts `dex` on your PATH. Without the link, run `node dist/cli.js` from the repo, or `npm run dex -- <args>` during development (Node runs the TypeScript in `src/` directly).
 
-If there is a TTY, `dex` opens the OpenTUI cockpit. If not (or `DEX_NO_TUI=1`), you get a text dashboard.
+## Five-minute demo
 
-## Real project
+```bash
+dex setup --demo --yes --name "MCP Profile Hub"
+dex doctor
+dex ideas
+dex status PD-12
+dex look ideas
+dex serve
+```
+
+`dex serve` binds [http://127.0.0.1:8787](http://127.0.0.1:8787). The demo board is enough to see the product without a live Jira site.
+
+| Idea | Maturity | What's already recorded |
+| --- | --- | --- |
+| `PD-12` | Now | PRD, epic `MCP-100`, Claude claimed `MCP-101` |
+| `PD-18` | Now | PRD and TRD, no epic |
+| `PD-21` | Next | Thin. Status will recommend a PRD |
+| `PD-30` | Later | Backlog only |
+
+`dex status PD-12` should recommend working the open subtask, and also offer wait, add another subtask, or pick a different idea. That list is the product. Dex does not lock you into one next step.
+
+## How a session goes
+
+1. The agent calls `status` (or you run `dex status`).
+2. It shows you the recommended option and the others, in plain language.
+3. You pick. Skipping or choosing a less mature idea is fine.
+4. It calls the matching `look_*` tool, then uses its own Atlassian connection.
+5. It calls `record_*` with the keys, urls, DoD, and claims it actually created.
+6. `status` again if you want another move.
+
+Look is the playbook. Record is the cache. Status is the advice. If the cache is older than 24 hours, `dex serve` banners that the tree is stale. Refresh it by looking and recording again.
+
+The bundled skill (`skills/dex-discovery/SKILL.md`) is the manual for that loop. `dex setup` copies it to `.claude/skills/dex-discovery/SKILL.md`. Claude Code loads filesystem skills. Connecting MCP gives it the tools; it does not load the skill off the server.
+
+## Wire Claude or Codex
+
+In the repo you want Dex to remember:
 
 ```bash
 cd /path/to/your/repo
-dex init                 # interactive, or pass --name / --jira-site / --github
-dex auth jira             # browser OAuth via acli (site chosen in the browser)
-dex doctor
-dex tasks
-dex start                # picks a ready task, or pass MCP-123
-# TUI + native Claude: install tmux, then dex attach MCP-123 in another terminal window
-# TUI without tmux: dex start MCP-123 --runtime acp
-# Shell only: dex start MCP-123 --terminal   # runs Claude in the current terminal
+dex setup
 ```
 
-Project config lives next to the repo:
+`dex setup` writes this repo's `.dex/project.yaml` and a shared playbook under Dex home (`workspaces/<board>.yaml`). You need a Discovery JQL, a delivery project for epics, a Confluence space, a git base branch, and a codebase id for this checkout.
 
-```text
-.dex/
-  project.yaml
-  workflow.yaml
-  agents/
-    implementation.md
-    review.md
-    fix.md
-    ticket.md
+Then point the harness at Dex **and** keep its Atlassian connection. Dex will not fetch the board for you.
+
+```bash
+claude mcp add dex -- dex mcp
+# or, without npm link:
+claude mcp add dex -- node /path/to/timbenniks-dex/dist/cli.js mcp
 ```
 
-Global state (override with `DEX_HOME`):
+Codex is `codex mcp add` with the same command. After that, ask the agent to work a Discovery idea. It should call `status` and wait.
 
-```text
-~/.config/dex/config.yaml
-~/.config/dex/dex.db
-~/.dex/worktrees/<project>/<task>/
+The MCP server is built on the official [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk). Tool inputs are validated with zod before your code runs, and tool failures come back as `isError` results with a code and a hint, so the model can read and recover.
+
+## Many repos, one board
+
+The Discovery ideas and epics stay in one Jira project. The git repos do not. Dex treats each checkout as a codebase on the same board.
+
+```bash
+# first repo
+cd ~/src/profile-api
+dex setup --yes --name "MCP Profile Hub" --codebase api --values api
+
+# another repo, same tickets
+cd ~/src/profile-website
+dex setup --yes --join --workspace mcp-profile-hub --codebase website --values website
 ```
 
-Tokens are never stored in project YAML. See [configuration](docs/guides/configuration.md).
+Tickets get `codebases` when you record them. Map Jira labels or components through the workspace list (`labels=api` → codebase `api`). `status` in the API repo recommends `MCP-101`. In the website repo it recommends `MCP-103` (or a new subtask), and will not tell you to cut `feat/MCP-101-…` here.
 
-## TUI at a glance
+Each codebase can also have its own Jira project for epics and subtasks, and its own Confluence space for PRDs. The Discovery board stays shared. `look_epic` and `look_spec` follow this repo's destinations.
 
-| Key | Action |
-| --- | --- |
-| `Tab` | Next screen (home, work, PRs, agents, tests, history, projects, settings) |
-| `j` / `k` | Move |
-| `Enter` / `i` | Inspect detail |
-| `d` | Diff (syntax-highlighted when the grammar is bundled) |
-| `n` / `p` | Jump findings |
-| `s` start · `e` enrich · `f` fix · `r` review · `t` test · `y` approve · `m` merge | |
-| `a` attach · `x` stop · `o` open | Agent / worktree / PR |
-| `/` | Command palette (`send` for ACP follow-ups) |
-| `?` | Cheat sheet |
-| `q` | Quit |
+`dex record codebase --key MCP-101 --codebase api` attaches a ticket after the fact.
 
-ACP tool prompts appear as an overlay (`y` allow, `n` deny). Full map: [TUI guide](docs/guides/tui.md).
+## Configuration
+
+`dex setup` writes a thin file in the repo and the shared board next to the Dex database.
+
+```yaml
+# .dex/project.yaml in this git repo
+version: 2
+workspace: mcp-profile-hub
+project:
+  name: MCP Profile Hub
+  id: mcp-profile-hub
+  root: .
+codebase:
+  id: api
+git:
+  remote: origin
+  base_branch: main
+  branch_prefix: feat
+```
+
+The workspace file holds JQL, delivery, Confluence, and the codebase map (field + values per repo). Templates land in `.dex/templates/`. Dex has no token store. The harness owns Atlassian auth.
+
+`dex config` prints the resolved paths and the codebase map. `DEX_HOME` moves the database and workspace files (default `~/.config/dex`).
 
 ## Commands
 
-| Command | Purpose |
+| Command | What it does |
 | --- | --- |
-| `dex` | TUI cockpit, or a text dashboard without a TTY |
-| `dex init` | Write `.dex/` project config |
-| `dex doctor` | Tooling and integration checks |
-| `dex tasks` | Jira / demo work queue |
-| `dex prepare [task]` | Agent-readiness score |
-| `dex prepare [task] --enrich --apply` | Ticket agent proposes; Dex updates Jira/demo |
-| `dex start [task]` | Worktree + branch + agent |
-| `dex status [task]` | Derived lifecycle state |
-| `dex next` | Highest-value next action |
-| `dex test [task]` | Configured local validation |
-| `dex prs` / `dex pr [n]` | GitHub PR state |
-| `dex diff [target]` | Numbered unified diff |
-| `dex review [target]` | Review agent + acceptance checks |
-| `dex fix [target]` | Fix CI / comments / tests |
-| `dex approve [task]` | Record human approval (bound to the PR head SHA) |
-| `dex merge [task]` | Merge a ready PR and close Jira |
-| `dex sessions` / `attach` / `send` / `permit` / `stop` | Agent sessions |
-| `dex sync` | Refresh Jira + GitHub |
-| `dex history` | Timeline |
-| `dex auth jira` | Log in to Jira through `acli` (browser OAuth, or `--email` / `--token` for headless) |
+| `dex` | Interactive menu on a TTY |
+| `dex help [topic]` | Agent-oriented help |
+| `dex setup [--demo]` | Configure the shared board and this codebase. `--demo` seeds the sample board |
+| `dex doctor` | Config checks. Does not test Jira login |
+| `dex config` / `dex projects` / `dex codebases` | Resolved config, registered boards, repos on the board |
+| `dex ideas` / `dex idea KEY` | Local tree |
+| `dex status [KEY]` | Recommended option plus the others |
+| `dex look ideas` | JQL and field map |
+| `dex look idea --key` | Fetch recipe for one idea |
+| `dex look spec --key --kind prd` | Confluence space, title, template, remote-link |
+| `dex look epic --key` | Delivery project and Implements recipe |
+| `dex look subtask --key --title [--key-hint]` | Parent epic, DoD format, branch name |
+| `dex record idea\|ideas\|spec\|epic\|subtask\|dod\|claim\|release\|codebase` | Write the cache |
+| `dex forget KEY [--spec prd]` | Remove a key and its children from the cache. Jira is untouched |
+| `dex branch KEY TITLE` | Print `feat/KEY-slug` without creating a git ref |
+| `dex board` | Text board |
+| `dex serve [--port 8787]` | Localhost HTML board |
+| `dex mcp` | MCP stdio server |
 
-Omit a target and Dex infers from the current worktree / branch, or opens a selector.
+`--json` works on every command that prints data. `--yes`, `DEX_YES=1`, and `CI=true` skip prompts. Errors are three lines: what failed, a code, what you can do. `DEX_DEBUG=1` adds stack traces.
 
-`--yes` (or `DEX_YES=1`) confirms `ask`-level workflow permissions and auto-allows ACP tool requests. GitHub Actions sets `CI=true`, which Dex treats the same way.
+Parents must exist before children: record the idea before its spec or epic, and the epic before its subtasks. Dex rejects orphans instead of storing them.
+
+MCP tools match the verbs: `look_*`, `status`, `board`, `branch_name`, `record_*`, `forget`. Hosts that read `skill://` resources can load `skill://dex/dex-discovery`.
+
+Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Branches and claims
+
+Epics do not own a git namespace. Each subtask gets one branch cut from `git.base_branch`:
+
+```text
+feat/MCP-101-list-profiles-api
+```
+
+Dex computes and stores the name. The harness creates the ref and the PR.
+
+`record_claim` stores who is on a subtask (`claude`, `codex`, `human`, or a free string). `dex serve` shows it on the card. Claims older than eight hours look stale. `record_release` clears them.
+
+Completeness on an idea is the average of four ratios: PRD/TRD present, at least one epic, done subtasks, checked DoD items. A missing epic is zero for delivery, not hidden.
+
+## Docs
+
+The documentation site is VitePress in [`website/`](website/) and is the single source for guides and reference:
+
+```bash
+npm run docs:dev
+```
+
+Build history lives in [`docs/phases/`](docs/phases/).
 
 ## Development
 
 ```bash
-bun test
-bun run typecheck
-bun run lint
-npm run docs:dev          # VitePress at http://localhost:5173 (installs website deps automatically)
+npm run dex -- status --json   # run src/ directly under Node
+npm test                       # vitest
+npm run typecheck
+npm run lint
+npm run build                  # emits dist/
 ```
 
-Use `DEX_HOME` to isolate Dex's database from your real `~/.config/dex`.
+Point `DEX_HOME` at a throwaway directory if you want an isolated SQLite file. Tests already do.
+
+MIT. Keep Dex off Atlassian. Tools do the operations. The skill is the manual.

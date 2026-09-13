@@ -1,20 +1,18 @@
-import { Database } from "bun:sqlite";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import type {
-  AgentSession,
-  ChangeStack,
-  DexEvent,
+  Claim,
+  DodItem,
+  Epic,
+  Idea,
   ProjectRecord,
-  PullRequest,
-  ReviewFinding,
-  TestRunRecord,
-  WorkItem,
-  WorktreeRecord,
-} from "./types";
+  Spec,
+  SpecKind,
+  Subtask,
+} from "./types.ts";
 
-const MIGRATIONS = [
-  `-- projects
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -24,190 +22,173 @@ CREATE TABLE IF NOT EXISTS projects (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS work_items (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  provider TEXT NOT NULL,
-  external_id TEXT NOT NULL,
-  title TEXT NOT NULL,
-  status TEXT NOT NULL,
-  status_group TEXT NOT NULL,
-  data_json TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE (project_id, external_id)
-);
-
-CREATE TABLE IF NOT EXISTS task_links (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  work_item_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  target TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS worktrees (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  work_item_id TEXT NOT NULL,
-  path TEXT NOT NULL,
-  branch TEXT NOT NULL,
-  base_branch TEXT NOT NULL,
-  status TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS agent_runs (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  work_item_id TEXT NOT NULL,
-  runtime TEXT NOT NULL,
-  agent TEXT NOT NULL,
-  role TEXT NOT NULL,
-  status TEXT NOT NULL,
-  worktree_id TEXT,
-  tmux_session TEXT,
-  pid INTEGER,
-  started_at TEXT NOT NULL,
-  completed_at TEXT,
-  metadata_json TEXT
-);
-
-CREATE TABLE IF NOT EXISTS agent_events (
-  id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL,
-  type TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  metadata_json TEXT,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS pull_requests (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  work_item_id TEXT,
-  number INTEGER NOT NULL,
-  url TEXT NOT NULL,
-  title TEXT NOT NULL,
-  state TEXT NOT NULL,
-  head_sha TEXT,
-  data_json TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE (project_id, number)
-);
-
-CREATE TABLE IF NOT EXISTS reviews (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  pr_number INTEGER NOT NULL,
-  data_json TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS review_findings (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  work_item_id TEXT,
-  pr_number INTEGER,
-  severity TEXT NOT NULL,
-  source TEXT NOT NULL,
-  title TEXT NOT NULL,
-  body TEXT NOT NULL,
-  file TEXT,
-  start_line INTEGER,
-  end_line INTEGER,
-  status TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  resolved_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS test_runs (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  work_item_id TEXT,
+CREATE TABLE IF NOT EXISTS codebases (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
   name TEXT NOT NULL,
-  command TEXT NOT NULL,
-  status TEXT NOT NULL,
-  exit_code INTEGER,
-  duration_ms INTEGER,
-  started_at TEXT NOT NULL,
-  output_path TEXT
-);
-
-CREATE TABLE IF NOT EXISTS events (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  work_item_id TEXT,
-  session_id TEXT,
-  pr_number INTEGER,
-  type TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  metadata_json TEXT,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS config_state (
-  key TEXT PRIMARY KEY,
-  value_json TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_work_items_project ON work_items(project_id);
-CREATE INDEX IF NOT EXISTS idx_events_project ON events(project_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_agent_runs_item ON agent_runs(work_item_id, started_at);
-CREATE INDEX IF NOT EXISTS idx_test_runs_item ON test_runs(work_item_id, started_at);
-`,
-  `-- change stacks
-CREATE TABLE IF NOT EXISTS change_stacks (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  pr_number INTEGER NOT NULL,
-  data_json TEXT NOT NULL,
+  root_path TEXT NOT NULL,
+  config_path TEXT NOT NULL,
+  created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  UNIQUE (project_id, pr_number)
+  PRIMARY KEY (workspace_id, id)
 );
-`,
+
+CREATE TABLE IF NOT EXISTS ideas (
+  project_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  status TEXT NOT NULL,
+  maturity TEXT NOT NULL,
+  rank INTEGER NOT NULL DEFAULT 0,
+  url TEXT,
+  updated_at TEXT,
+  codebases_json TEXT,
+  PRIMARY KEY (project_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS specs (
+  project_id TEXT NOT NULL,
+  idea_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  page_id TEXT,
+  url TEXT,
+  PRIMARY KEY (project_id, idea_key, kind)
+);
+CREATE INDEX IF NOT EXISTS specs_by_idea ON specs (project_id, idea_key);
+
+CREATE TABLE IF NOT EXISTS epics (
+  project_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  idea_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL,
+  codebases_json TEXT,
+  PRIMARY KEY (project_id, key)
+);
+CREATE INDEX IF NOT EXISTS epics_by_idea ON epics (project_id, idea_key);
+
+CREATE TABLE IF NOT EXISTS subtasks (
+  project_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  epic_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  dod_json TEXT NOT NULL,
+  codebases_json TEXT,
+  PRIMARY KEY (project_id, key)
+);
+CREATE INDEX IF NOT EXISTS subtasks_by_epic ON subtasks (project_id, epic_key);
+
+CREATE TABLE IF NOT EXISTS claims (
+  project_id TEXT NOT NULL,
+  subtask_key TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  note TEXT,
+  started_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, subtask_key)
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+  project_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (project_id, key)
+);
+`;
+
+// Columns added after the first release. Kept so an old dex.db keeps working.
+const MIGRATIONS: Array<[table: string, column: string, type: string]> = [
+  ["ideas", "codebases_json", "TEXT"],
+  ["epics", "codebases_json", "TEXT"],
+  ["subtasks", "codebases_json", "TEXT"],
 ];
 
-export class DexDb {
-  readonly sqlite: Database;
+export function now() {
+  return new Date().toISOString();
+}
 
-  constructor(path: string) {
-    this.sqlite = new Database(path);
-    this.sqlite.exec("PRAGMA journal_mode = WAL;");
-    this.sqlite.exec("PRAGMA foreign_keys = ON;");
-    this.migrate();
+export async function openDb(path: string) {
+  await mkdir(dirname(path), { recursive: true });
+  const { DatabaseSync } = await loadSqlite();
+  const sqlite = new DatabaseSync(path);
+  sqlite.exec("PRAGMA journal_mode = WAL;");
+  sqlite.exec(SCHEMA);
+  for (const [table, column, type] of MIGRATIONS) ensureColumn(sqlite, table, column, type);
+  return new DexDb(sqlite);
+}
+
+// node:sqlite prints an ExperimentalWarning when the module is linked. Importing it
+// lazily lets us silence that one warning without touching any other diagnostics.
+async function loadSqlite() {
+  const original = process.emitWarning;
+  process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
+    const first = rest[0] as string | { type?: string } | undefined;
+    const type = typeof first === "string" ? first : first?.type;
+    if (type === "ExperimentalWarning" && String(warning).includes("SQLite")) return;
+    return (original as (...args: unknown[]) => void).call(process, warning, ...rest);
+  }) as typeof process.emitWarning;
+  try {
+    return await import("node:sqlite");
+  } finally {
+    process.emitWarning = original;
   }
+}
 
-  private migrate() {
-    this.sqlite.exec(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-      );
-    `);
-    const applied = new Set(
-      this.sqlite
-        .query<{ version: number }, []>("SELECT version FROM schema_migrations")
-        .all()
-        .map((row) => row.version),
-    );
-    for (const [index, sql] of MIGRATIONS.entries()) {
-      if (applied.has(index + 1)) continue;
-      this.sqlite.exec(sql);
-      this.sqlite.run("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", [
-        index + 1,
-        now(),
-      ]);
-    }
+function ensureColumn(sqlite: DatabaseSync, table: string, column: string, type: string) {
+  const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((col) => col.name === column)) {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+}
+
+export class DexDb {
+  readonly sqlite: DatabaseSync;
+
+  constructor(sqlite: DatabaseSync) {
+    this.sqlite = sqlite;
   }
 
   close() {
     this.sqlite.close();
   }
 
+  /** Run `fn` inside a transaction. Rolls back if it throws. Nested calls join the outer one. */
+  transaction<T>(fn: () => T): T {
+    if (this.inTransaction) return fn();
+    this.inTransaction = true;
+    this.sqlite.exec("BEGIN");
+    try {
+      const result = fn();
+      this.sqlite.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    } finally {
+      this.inTransaction = false;
+    }
+  }
+
+  private inTransaction = false;
+
+  /** Returns the number of rows the statement changed. */
+  private run(sql: string, params: Array<string | number | null>) {
+    return Number(this.sqlite.prepare(sql).run(...params).changes);
+  }
+
+  private get<Row>(sql: string, params: Array<string | number>): Row | undefined {
+    return this.sqlite.prepare(sql).get(...params) as Row | undefined;
+  }
+
+  private all<Row>(sql: string, params: Array<string | number>): Row[] {
+    return this.sqlite.prepare(sql).all(...params) as Row[];
+  }
+
   upsertProject(project: ProjectRecord) {
-    this.sqlite.run(
+    this.run(
       `INSERT INTO projects (id, name, root_path, config_path, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
@@ -226,540 +207,466 @@ export class DexDb {
     );
   }
 
-  listProjects(): ProjectRecord[] {
-    return this.sqlite
-      .query<
-        {
-          id: string;
-          name: string;
-          root_path: string;
-          config_path: string;
-          created_at: string;
-          updated_at: string;
-        },
-        []
-      >("SELECT * FROM projects ORDER BY name")
-      .all()
-      .map((row) => ({
-        id: row.id,
-        name: row.name,
-        rootPath: row.root_path,
-        configPath: row.config_path,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }));
-  }
-
   getProject(id: string) {
-    return this.listProjects().find((project) => project.id === id);
+    const row = this.get<ProjectRow>("SELECT * FROM projects WHERE id = ?", [id]);
+    return row ? projectFrom(row) : undefined;
   }
 
-  upsertWorkItem(projectId: string, item: WorkItem) {
-    this.sqlite.run(
-      `INSERT INTO work_items (id, project_id, provider, external_id, title, status, status_group, data_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(project_id, external_id) DO UPDATE SET
+  listProjects() {
+    return this.all<ProjectRow>("SELECT * FROM projects ORDER BY updated_at DESC", []).map(
+      projectFrom,
+    );
+  }
+
+  upsertCodebase(row: CodebaseRecord) {
+    this.run(
+      `INSERT INTO codebases (workspace_id, id, name, root_path, config_path, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id, id) DO UPDATE SET
+         name = excluded.name,
+         root_path = excluded.root_path,
+         config_path = excluded.config_path,
+         updated_at = excluded.updated_at`,
+      [
+        row.workspaceId,
+        row.id,
+        row.name,
+        row.rootPath,
+        row.configPath,
+        row.createdAt,
+        row.updatedAt,
+      ],
+    );
+  }
+
+  listCodebases(workspaceId?: string) {
+    const rows = workspaceId
+      ? this.all<CodebaseRow>("SELECT * FROM codebases WHERE workspace_id = ? ORDER BY id ASC", [
+          workspaceId,
+        ])
+      : this.all<CodebaseRow>("SELECT * FROM codebases ORDER BY workspace_id ASC, id ASC", []);
+    return rows.map(codebaseFrom);
+  }
+
+  upsertIdea(projectId: string, idea: Idea) {
+    const codebases = idea.codebases ?? this.getIdea(projectId, idea.key)?.codebases ?? [];
+    this.run(
+      `INSERT INTO ideas (project_id, key, title, description, status, maturity, rank, url, updated_at, codebases_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, key) DO UPDATE SET
+         title = excluded.title,
+         description = excluded.description,
+         status = excluded.status,
+         maturity = excluded.maturity,
+         rank = excluded.rank,
+         url = excluded.url,
+         updated_at = excluded.updated_at,
+         codebases_json = excluded.codebases_json`,
+      [
+        projectId,
+        idea.key,
+        idea.title,
+        idea.description ?? null,
+        idea.status,
+        idea.maturity,
+        idea.rank,
+        idea.url ?? null,
+        idea.updatedAt ?? now(),
+        JSON.stringify(codebases),
+      ],
+    );
+  }
+
+  getIdea(projectId: string, key: string) {
+    const row = this.get<IdeaRow>("SELECT * FROM ideas WHERE project_id = ? AND key = ?", [
+      projectId,
+      key,
+    ]);
+    return row ? ideaFrom(row) : undefined;
+  }
+
+  listIdeas(projectId: string) {
+    return this.all<IdeaRow>(
+      "SELECT * FROM ideas WHERE project_id = ? ORDER BY rank ASC, key ASC",
+      [projectId],
+    ).map(ideaFrom);
+  }
+
+  upsertSpec(projectId: string, spec: Spec) {
+    this.run(
+      `INSERT INTO specs (project_id, idea_key, kind, title, page_id, url)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, idea_key, kind) DO UPDATE SET
+         title = excluded.title,
+         page_id = excluded.page_id,
+         url = excluded.url`,
+      [projectId, spec.ideaKey, spec.kind, spec.title, spec.pageId ?? null, spec.url ?? null],
+    );
+  }
+
+  listSpecs(projectId: string, ideaKey?: string) {
+    const rows = ideaKey
+      ? this.all<SpecRow>("SELECT * FROM specs WHERE project_id = ? AND idea_key = ?", [
+          projectId,
+          ideaKey,
+        ])
+      : this.all<SpecRow>("SELECT * FROM specs WHERE project_id = ?", [projectId]);
+    return rows.map(specFrom);
+  }
+
+  upsertEpic(projectId: string, epic: Epic) {
+    const codebases = epic.codebases ?? this.getEpic(projectId, epic.key)?.codebases ?? [];
+    this.run(
+      `INSERT INTO epics (project_id, key, idea_key, title, status, codebases_json)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, key) DO UPDATE SET
+         idea_key = excluded.idea_key,
          title = excluded.title,
          status = excluded.status,
-         status_group = excluded.status_group,
-         data_json = excluded.data_json,
-         updated_at = excluded.updated_at`,
-      [
-        `${projectId}:${item.id}`,
-        projectId,
-        item.provider,
-        item.id,
-        item.title,
-        item.status,
-        item.statusGroup,
-        JSON.stringify(item),
-        item.updatedAt ?? now(),
-      ],
+         codebases_json = excluded.codebases_json`,
+      [projectId, epic.key, epic.ideaKey, epic.title, epic.status, JSON.stringify(codebases)],
     );
   }
 
-  listWorkItems(projectId: string): WorkItem[] {
-    return this.sqlite
-      .query<{ data_json: string }, [string]>(
-        "SELECT data_json FROM work_items WHERE project_id = ? ORDER BY updated_at DESC",
-      )
-      .all(projectId)
-      .map((row) => JSON.parse(row.data_json) as WorkItem);
+  getEpic(projectId: string, key: string) {
+    const row = this.get<EpicRow>("SELECT * FROM epics WHERE project_id = ? AND key = ?", [
+      projectId,
+      key,
+    ]);
+    return row ? epicFrom(row) : undefined;
   }
 
-  getWorkItem(projectId: string, externalId: string) {
-    const row = this.sqlite
-      .query<{ data_json: string }, [string, string]>(
-        "SELECT data_json FROM work_items WHERE project_id = ? AND external_id = ?",
-      )
-      .get(projectId, externalId);
-    return row ? (JSON.parse(row.data_json) as WorkItem) : undefined;
+  listEpics(projectId: string, ideaKey?: string) {
+    const rows = ideaKey
+      ? this.all<EpicRow>("SELECT * FROM epics WHERE project_id = ? AND idea_key = ?", [
+          projectId,
+          ideaKey,
+        ])
+      : this.all<EpicRow>("SELECT * FROM epics WHERE project_id = ?", [projectId]);
+    return rows.map(epicFrom);
   }
 
-  insertWorktree(record: WorktreeRecord) {
-    this.sqlite.run(
-      `INSERT INTO worktrees (id, project_id, work_item_id, path, branch, base_branch, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        record.id,
-        record.projectId,
-        record.workItemId,
-        record.path,
-        record.branch,
-        record.baseBranch,
-        record.status,
-        record.createdAt,
-      ],
-    );
-  }
-
-  listWorktrees(projectId: string, workItemId?: string): WorktreeRecord[] {
-    const rows = workItemId
-      ? this.sqlite
-          .query<WorktreeRow, [string, string]>(
-            "SELECT * FROM worktrees WHERE project_id = ? AND work_item_id = ? ORDER BY created_at DESC",
-          )
-          .all(projectId, workItemId)
-      : this.sqlite
-          .query<WorktreeRow, [string]>(
-            "SELECT * FROM worktrees WHERE project_id = ? ORDER BY created_at DESC",
-          )
-          .all(projectId);
-    return rows.map(mapWorktree);
-  }
-
-  activeWorktree(projectId: string, workItemId: string) {
-    return this.listWorktrees(projectId, workItemId).find((tree) => tree.status === "active");
-  }
-
-  markWorktreeRemoved(id: string) {
-    this.sqlite.run("UPDATE worktrees SET status = 'removed' WHERE id = ?", [id]);
-  }
-
-  insertAgentRun(session: AgentSession) {
-    this.sqlite.run(
-      `INSERT INTO agent_runs (id, project_id, work_item_id, runtime, agent, role, status, worktree_id, tmux_session, pid, started_at, completed_at, metadata_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        session.id,
-        session.projectId,
-        session.workItemId,
-        session.runtime,
-        session.agent,
-        session.role,
-        session.status,
-        session.worktreeId ?? null,
-        session.tmuxSession ?? null,
-        session.pid ?? null,
-        session.startedAt,
-        session.completedAt ?? null,
-        session.metadata ? JSON.stringify(session.metadata) : null,
-      ],
-    );
-  }
-
-  updateAgentRun(session: AgentSession) {
-    this.sqlite.run(
-      `UPDATE agent_runs SET status = ?, completed_at = ?, pid = ?, tmux_session = ?, metadata_json = ?, runtime = ? WHERE id = ?`,
-      [
-        session.status,
-        session.completedAt ?? null,
-        session.pid ?? null,
-        session.tmuxSession ?? null,
-        session.metadata ? JSON.stringify(session.metadata) : null,
-        session.runtime,
-        session.id,
-      ],
-    );
-  }
-
-  listAgentRuns(projectId: string, workItemId?: string): AgentSession[] {
-    const rows = workItemId
-      ? this.sqlite
-          .query<AgentRow, [string, string]>(
-            "SELECT * FROM agent_runs WHERE project_id = ? AND work_item_id = ? ORDER BY started_at DESC",
-          )
-          .all(projectId, workItemId)
-      : this.sqlite
-          .query<AgentRow, [string]>(
-            "SELECT * FROM agent_runs WHERE project_id = ? ORDER BY started_at DESC",
-          )
-          .all(projectId);
-    return rows.map(mapAgent);
-  }
-
-  getAgentRun(id: string) {
-    const row = this.sqlite
-      .query<AgentRow, [string]>("SELECT * FROM agent_runs WHERE id = ?")
-      .get(id);
-    return row ? mapAgent(row) : undefined;
-  }
-
-  latestAgentRun(projectId: string, workItemId: string) {
-    return this.listAgentRuns(projectId, workItemId)[0];
-  }
-
-  upsertPullRequest(projectId: string, workItemId: string | undefined, pr: PullRequest) {
-    this.sqlite.run(
-      `INSERT INTO pull_requests (id, project_id, work_item_id, number, url, title, state, head_sha, data_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(project_id, number) DO UPDATE SET
-         work_item_id = excluded.work_item_id,
-         url = excluded.url,
+  upsertSubtask(projectId: string, subtask: Subtask) {
+    const codebases = subtask.codebases ?? this.getSubtask(projectId, subtask.key)?.codebases ?? [];
+    this.run(
+      `INSERT INTO subtasks (project_id, key, epic_key, title, status, branch, dod_json, codebases_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, key) DO UPDATE SET
+         epic_key = excluded.epic_key,
          title = excluded.title,
-         state = excluded.state,
-         head_sha = excluded.head_sha,
-         data_json = excluded.data_json,
-         updated_at = excluded.updated_at`,
+         status = excluded.status,
+         branch = excluded.branch,
+         dod_json = excluded.dod_json,
+         codebases_json = excluded.codebases_json`,
       [
-        `${projectId}:${pr.number}`,
         projectId,
-        workItemId ?? null,
-        pr.number,
-        pr.url,
-        pr.title,
-        pr.state,
-        pr.headSha ?? null,
-        JSON.stringify(pr),
-        now(),
+        subtask.key,
+        subtask.epicKey,
+        subtask.title,
+        subtask.status,
+        subtask.branch,
+        JSON.stringify(subtask.dod),
+        JSON.stringify(codebases),
       ],
     );
   }
 
-  listPullRequests(projectId: string): PullRequest[] {
-    return this.sqlite
-      .query<{ data_json: string }, [string]>(
-        "SELECT data_json FROM pull_requests WHERE project_id = ? ORDER BY number DESC",
-      )
-      .all(projectId)
-      .map((row) => JSON.parse(row.data_json) as PullRequest);
+  getSubtask(projectId: string, key: string) {
+    const row = this.get<SubtaskRow>("SELECT * FROM subtasks WHERE project_id = ? AND key = ?", [
+      projectId,
+      key,
+    ]);
+    return row ? subtaskFrom(row) : undefined;
   }
 
-  getPullRequest(projectId: string, number: number) {
-    const row = this.sqlite
-      .query<{ data_json: string }, [string, number]>(
-        "SELECT data_json FROM pull_requests WHERE project_id = ? AND number = ?",
-      )
-      .get(projectId, number);
-    return row ? (JSON.parse(row.data_json) as PullRequest) : undefined;
+  listSubtasks(projectId: string, epicKey?: string) {
+    const rows = epicKey
+      ? this.all<SubtaskRow>("SELECT * FROM subtasks WHERE project_id = ? AND epic_key = ?", [
+          projectId,
+          epicKey,
+        ])
+      : this.all<SubtaskRow>("SELECT * FROM subtasks WHERE project_id = ?", [projectId]);
+    return rows.map(subtaskFrom);
   }
 
-  upsertChangeStack(projectId: string, prNumber: number, stack: ChangeStack) {
-    this.sqlite.run(
-      `INSERT INTO change_stacks (id, project_id, pr_number, data_json, updated_at)
+  setClaim(projectId: string, claim: Claim) {
+    this.run(
+      `INSERT INTO claims (project_id, subtask_key, agent, note, started_at)
        VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(project_id, pr_number) DO UPDATE SET
-         data_json = excluded.data_json,
-         updated_at = excluded.updated_at`,
-      [`${projectId}:${prNumber}`, projectId, prNumber, JSON.stringify(stack), now()],
+       ON CONFLICT(project_id, subtask_key) DO UPDATE SET
+         agent = excluded.agent,
+         note = excluded.note,
+         started_at = excluded.started_at`,
+      [projectId, claim.subtaskKey, claim.agent, claim.note ?? null, claim.startedAt],
     );
   }
 
-  getChangeStack(projectId: string, prNumber: number) {
-    const row = this.sqlite
-      .query<{ data_json: string }, [string, number]>(
-        "SELECT data_json FROM change_stacks WHERE project_id = ? AND pr_number = ?",
-      )
-      .get(projectId, prNumber);
-    return row ? (JSON.parse(row.data_json) as ChangeStack) : undefined;
+  clearClaim(projectId: string, subtaskKey: string) {
+    this.run("DELETE FROM claims WHERE project_id = ? AND subtask_key = ?", [
+      projectId,
+      subtaskKey,
+    ]);
   }
 
-  prForWorkItem(projectId: string, workItemId: string) {
-    const row = this.sqlite
-      .query<{ data_json: string }, [string, string]>(
-        "SELECT data_json FROM pull_requests WHERE project_id = ? AND work_item_id = ? ORDER BY number DESC LIMIT 1",
-      )
-      .get(projectId, workItemId);
-    return row ? (JSON.parse(row.data_json) as PullRequest) : undefined;
-  }
-
-  insertTestRun(run: TestRunRecord) {
-    this.sqlite.run(
-      `INSERT INTO test_runs (id, project_id, work_item_id, name, command, status, exit_code, duration_ms, started_at, output_path)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        run.id,
-        run.projectId,
-        run.workItemId ?? null,
-        run.name,
-        run.command,
-        run.status,
-        run.exitCode ?? null,
-        run.durationMs ?? null,
-        run.startedAt,
-        run.outputPath ?? null,
-      ],
+  listClaims(projectId: string) {
+    return this.all<ClaimRow>("SELECT * FROM claims WHERE project_id = ?", [projectId]).map(
+      claimFrom,
     );
   }
 
-  listTestRuns(projectId: string, workItemId?: string): TestRunRecord[] {
-    const rows = workItemId
-      ? this.sqlite
-          .query<TestRow, [string, string]>(
-            "SELECT * FROM test_runs WHERE project_id = ? AND work_item_id = ? ORDER BY started_at DESC",
-          )
-          .all(projectId, workItemId)
-      : this.sqlite
-          .query<TestRow, [string]>(
-            "SELECT * FROM test_runs WHERE project_id = ? ORDER BY started_at DESC",
-          )
-          .all(projectId);
-    return rows.map(mapTest);
-  }
-
-  resolveOpenFindings(projectId: string, workItemId: string, titlePrefix: string) {
-    this.sqlite.run(
-      `UPDATE review_findings SET status = 'resolved', resolved_at = ?
-       WHERE project_id = ? AND work_item_id = ? AND status = 'open' AND title LIKE ?`,
-      [now(), projectId, workItemId, `${titlePrefix}%`],
-    );
-  }
-
-  insertFinding(
-    projectId: string,
-    workItemId: string | undefined,
-    prNumber: number | undefined,
-    finding: ReviewFinding,
-  ) {
-    this.sqlite.run(
-      `INSERT INTO review_findings (id, project_id, work_item_id, pr_number, severity, source, title, body, file, start_line, end_line, status, created_at, resolved_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        finding.id,
+  /** Remove a subtask and its claim. */
+  deleteSubtask(projectId: string, key: string): Removed {
+    return this.transaction(() => ({
+      ...NOTHING,
+      claims: this.run("DELETE FROM claims WHERE project_id = ? AND subtask_key = ?", [
         projectId,
-        workItemId ?? null,
-        prNumber ?? null,
-        finding.severity,
-        finding.source,
-        finding.title,
-        finding.explanation,
-        finding.file ?? null,
-        finding.startLine ?? null,
-        finding.endLine ?? null,
-        finding.status,
-        finding.createdAt,
-        finding.status === "resolved" ? now() : null,
-      ],
+        key,
+      ]),
+      subtasks: this.run("DELETE FROM subtasks WHERE project_id = ? AND key = ?", [projectId, key]),
+    }));
+  }
+
+  /** Remove an epic, its subtasks, and their claims. */
+  deleteEpic(projectId: string, key: string): Removed {
+    return this.transaction(() => {
+      const removed = { ...NOTHING };
+      for (const subtask of this.listSubtasks(projectId, key)) {
+        add(removed, this.deleteSubtask(projectId, subtask.key));
+      }
+      removed.epics = this.run("DELETE FROM epics WHERE project_id = ? AND key = ?", [
+        projectId,
+        key,
+      ]);
+      return removed;
+    });
+  }
+
+  /** Remove an idea and everything under it. */
+  deleteIdea(projectId: string, key: string): Removed {
+    return this.transaction(() => {
+      const removed = { ...NOTHING };
+      for (const epic of this.listEpics(projectId, key)) {
+        add(removed, this.deleteEpic(projectId, epic.key));
+      }
+      removed.specs = this.run("DELETE FROM specs WHERE project_id = ? AND idea_key = ?", [
+        projectId,
+        key,
+      ]);
+      removed.ideas = this.run("DELETE FROM ideas WHERE project_id = ? AND key = ?", [
+        projectId,
+        key,
+      ]);
+      return removed;
+    });
+  }
+
+  deleteSpec(projectId: string, ideaKey: string, kind: SpecKind): Removed {
+    return {
+      ...NOTHING,
+      specs: this.run("DELETE FROM specs WHERE project_id = ? AND idea_key = ? AND kind = ?", [
+        projectId,
+        ideaKey,
+        kind,
+      ]),
+    };
+  }
+
+  setMeta(projectId: string, key: string, value: string) {
+    this.run(
+      `INSERT INTO meta (project_id, key, value) VALUES (?, ?, ?)
+       ON CONFLICT(project_id, key) DO UPDATE SET value = excluded.value`,
+      [projectId, key, value],
     );
   }
 
-  listFindings(projectId: string, workItemId?: string): ReviewFinding[] {
-    const rows = workItemId
-      ? this.sqlite
-          .query<FindingRow, [string, string]>(
-            "SELECT * FROM review_findings WHERE project_id = ? AND work_item_id = ? ORDER BY created_at DESC",
-          )
-          .all(projectId, workItemId)
-      : this.sqlite
-          .query<FindingRow, [string]>(
-            "SELECT * FROM review_findings WHERE project_id = ? ORDER BY created_at DESC",
-          )
-          .all(projectId);
-    return rows.map(mapFinding);
-  }
-
-  insertEvent(event: DexEvent) {
-    this.sqlite.run(
-      `INSERT INTO events (id, project_id, work_item_id, session_id, pr_number, type, summary, metadata_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        event.id,
-        event.projectId,
-        event.taskId ?? null,
-        event.sessionId ?? null,
-        event.prNumber ?? null,
-        event.type,
-        event.summary,
-        event.metadata ? JSON.stringify(event.metadata) : null,
-        event.timestamp,
-      ],
-    );
-  }
-
-  listEvents(projectId: string, workItemId?: string): DexEvent[] {
-    const rows = workItemId
-      ? this.sqlite
-          .query<EventRow, [string, string]>(
-            "SELECT * FROM events WHERE project_id = ? AND work_item_id = ? ORDER BY created_at DESC",
-          )
-          .all(projectId, workItemId)
-      : this.sqlite
-          .query<EventRow, [string]>(
-            "SELECT * FROM events WHERE project_id = ? ORDER BY created_at DESC",
-          )
-          .all(projectId);
-    return rows.map(mapEvent);
-  }
-
-  setState(key: string, value: unknown) {
-    this.sqlite.run(
-      `INSERT INTO config_state (key, value_json, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-      [key, JSON.stringify(value), now()],
-    );
-  }
-
-  getState<T>(key: string): T | undefined {
-    const row = this.sqlite
-      .query<{ value_json: string }, [string]>("SELECT value_json FROM config_state WHERE key = ?")
-      .get(key);
-    return row ? (JSON.parse(row.value_json) as T) : undefined;
+  getMeta(projectId: string, key: string) {
+    return this.get<{ value: string }>("SELECT value FROM meta WHERE project_id = ? AND key = ?", [
+      projectId,
+      key,
+    ])?.value;
   }
 }
 
-export async function openDb(path: string) {
-  await mkdir(dirname(path), { recursive: true });
-  return new DexDb(path);
-}
-
-export function now() {
-  return new Date().toISOString();
-}
-
-export function id() {
-  return crypto.randomUUID();
-}
-
-type WorktreeRow = {
-  id: string;
-  project_id: string;
-  work_item_id: string;
-  path: string;
-  branch: string;
-  base_branch: string;
-  status: "active" | "removed";
-  created_at: string;
+/** Row counts removed by a delete, per table. */
+export type Removed = {
+  ideas: number;
+  specs: number;
+  epics: number;
+  subtasks: number;
+  claims: number;
 };
 
-type AgentRow = {
-  id: string;
-  project_id: string;
-  work_item_id: string;
-  runtime: AgentSession["runtime"];
-  agent: string;
-  role: AgentSession["role"];
-  status: AgentSession["status"];
-  worktree_id: string | null;
-  tmux_session: string | null;
-  pid: number | null;
-  started_at: string;
-  completed_at: string | null;
-  metadata_json: string | null;
-};
+const NOTHING: Removed = { ideas: 0, specs: 0, epics: 0, subtasks: 0, claims: 0 };
 
-type TestRow = {
+function add(target: Removed, more: Removed) {
+  for (const key of Object.keys(NOTHING) as Array<keyof Removed>) target[key] += more[key];
+}
+
+export type CodebaseRecord = {
+  workspaceId: string;
   id: string;
-  project_id: string;
-  work_item_id: string | null;
   name: string;
-  command: string;
-  status: TestRunRecord["status"];
-  exit_code: number | null;
-  duration_ms: number | null;
-  started_at: string;
-  output_path: string | null;
+  rootPath: string;
+  configPath: string;
+  createdAt: string;
+  updatedAt: string;
 };
 
-type FindingRow = {
+type ProjectRow = {
   id: string;
-  project_id: string;
-  work_item_id: string | null;
-  pr_number: number | null;
-  severity: ReviewFinding["severity"];
-  source: ReviewFinding["source"];
+  name: string;
+  root_path: string;
+  config_path: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type CodebaseRow = {
+  workspace_id: string;
+  id: string;
+  name: string;
+  root_path: string;
+  config_path: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type IdeaRow = {
+  key: string;
   title: string;
-  body: string;
-  file: string | null;
-  start_line: number | null;
-  end_line: number | null;
-  status: ReviewFinding["status"];
-  created_at: string;
-  resolved_at: string | null;
+  description: string | null;
+  status: string;
+  maturity: string;
+  rank: number;
+  url: string | null;
+  updated_at: string | null;
+  codebases_json: string | null;
 };
 
-type EventRow = {
-  id: string;
-  project_id: string;
-  work_item_id: string | null;
-  session_id: string | null;
-  pr_number: number | null;
-  type: string;
-  summary: string;
-  metadata_json: string | null;
-  created_at: string;
+type SpecRow = {
+  idea_key: string;
+  kind: string;
+  title: string;
+  page_id: string | null;
+  url: string | null;
 };
 
-function mapWorktree(row: WorktreeRow): WorktreeRecord {
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    workItemId: row.work_item_id,
-    path: row.path,
-    branch: row.branch,
-    baseBranch: row.base_branch,
-    status: row.status,
-    createdAt: row.created_at,
-  };
-}
+type EpicRow = {
+  key: string;
+  idea_key: string;
+  title: string;
+  status: string;
+  codebases_json: string | null;
+};
 
-function mapAgent(row: AgentRow): AgentSession {
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    workItemId: row.work_item_id,
-    runtime: row.runtime,
-    agent: row.agent,
-    role: row.role,
-    status: row.status,
-    worktreeId: row.worktree_id ?? undefined,
-    tmuxSession: row.tmux_session ?? undefined,
-    pid: row.pid ?? undefined,
-    startedAt: row.started_at,
-    completedAt: row.completed_at ?? undefined,
-    metadata: row.metadata_json ? JSON.parse(row.metadata_json) : undefined,
-  };
-}
+type SubtaskRow = {
+  key: string;
+  epic_key: string;
+  title: string;
+  status: string;
+  branch: string;
+  dod_json: string;
+  codebases_json: string | null;
+};
 
-function mapTest(row: TestRow): TestRunRecord {
+type ClaimRow = {
+  subtask_key: string;
+  agent: string;
+  note: string | null;
+  started_at: string;
+};
+
+function codebaseFrom(row: CodebaseRow): CodebaseRecord {
   return {
+    workspaceId: row.workspace_id,
     id: row.id,
-    projectId: row.project_id,
-    workItemId: row.work_item_id ?? undefined,
     name: row.name,
-    command: row.command,
-    status: row.status,
-    exitCode: row.exit_code ?? undefined,
-    durationMs: row.duration_ms ?? undefined,
-    startedAt: row.started_at,
-    outputPath: row.output_path ?? undefined,
-  };
-}
-
-function mapFinding(row: FindingRow): ReviewFinding {
-  return {
-    id: row.id,
-    severity: row.severity,
-    title: row.title,
-    explanation: row.body,
-    file: row.file ?? undefined,
-    startLine: row.start_line ?? undefined,
-    endLine: row.end_line ?? undefined,
-    source: row.source,
-    status: row.status,
+    rootPath: row.root_path,
+    configPath: row.config_path,
     createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
-function mapEvent(row: EventRow): DexEvent {
+/** `null` column means "never set"; a stored `[]` stays an empty array. */
+function readCodebases(raw: string | null): string[] | undefined {
+  if (raw == null) return undefined;
+  const parsed = parseJson(raw);
+  if (!Array.isArray(parsed)) return undefined;
+  return parsed.map((item) => String(item)).filter(Boolean);
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+function projectFrom(row: ProjectRow): ProjectRecord {
   return {
     id: row.id,
-    projectId: row.project_id,
-    taskId: row.work_item_id ?? undefined,
-    sessionId: row.session_id ?? undefined,
-    prNumber: row.pr_number ?? undefined,
-    type: row.type,
-    timestamp: row.created_at,
-    summary: row.summary,
-    metadata: row.metadata_json ? JSON.parse(row.metadata_json) : undefined,
+    name: row.name,
+    rootPath: row.root_path,
+    configPath: row.config_path,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function ideaFrom(row: IdeaRow): Idea {
+  return {
+    key: row.key,
+    title: row.title,
+    description: row.description ?? undefined,
+    status: row.status,
+    maturity: row.maturity,
+    rank: row.rank,
+    url: row.url ?? undefined,
+    updatedAt: row.updated_at ?? undefined,
+    codebases: readCodebases(row.codebases_json),
+  };
+}
+
+function specFrom(row: SpecRow): Spec {
+  return {
+    ideaKey: row.idea_key,
+    kind: row.kind as SpecKind,
+    title: row.title,
+    pageId: row.page_id ?? undefined,
+    url: row.url ?? undefined,
+  };
+}
+
+function epicFrom(row: EpicRow): Epic {
+  return {
+    key: row.key,
+    ideaKey: row.idea_key,
+    title: row.title,
+    status: row.status,
+    codebases: readCodebases(row.codebases_json),
+  };
+}
+
+function subtaskFrom(row: SubtaskRow): Subtask {
+  const dod = parseJson(row.dod_json);
+  return {
+    key: row.key,
+    epicKey: row.epic_key,
+    title: row.title,
+    status: row.status,
+    branch: row.branch,
+    dod: Array.isArray(dod) ? (dod as DodItem[]) : [],
+    codebases: readCodebases(row.codebases_json),
+  };
+}
+
+function claimFrom(row: ClaimRow): Claim {
+  return {
+    subtaskKey: row.subtask_key,
+    agent: row.agent,
+    note: row.note ?? undefined,
+    startedAt: row.started_at,
   };
 }

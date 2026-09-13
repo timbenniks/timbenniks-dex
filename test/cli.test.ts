@@ -1,68 +1,188 @@
-import { expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createFixtureRepo } from "./helpers";
+import { expect, test } from "vitest";
+import { createFixtureRepo, demoProject, runCli } from "./helpers.ts";
 
-const cli = join(import.meta.dir, "../src/cli.ts");
-
-async function dex(home: string, cwd: string, args: string[]) {
-  const result = Bun.spawnSync(["bun", cli, ...args], {
-    cwd,
-    env: { ...process.env, DEX_HOME: home, DEX_NO_TUI: "1", DEX_YES: "1" },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return {
-    code: result.exitCode,
-    stdout: result.stdout.toString(),
-    stderr: result.stderr.toString(),
-  };
-}
-
-test("bare dex opens dashboard without subcommand errors", async () => {
+test("bare dex without a project does not error", async () => {
   const { root, home } = await createFixtureRepo();
-  const dashboard = await dex(home, root, []);
-  expect(dashboard.code).toBe(0);
-  expect(dashboard.stdout).not.toContain("Default sub command cockpit not found");
+  const result = runCli(home, root, []);
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain("Dex v");
 });
 
-test("dex --version and doctor run", async () => {
+test("--version, --help, sub --help, and doctor", async () => {
   const { root, home } = await createFixtureRepo();
-  const version = await dex(home, root, ["--version"]);
-  expect(version.code).toBe(0);
-  expect(version.stdout).toContain("0.1.0");
+  expect(runCli(home, root, ["--version"]).stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
 
-  const doctor = await dex(home, root, ["doctor"]);
+  const help = runCli(home, root, ["--help"]);
+  expect(help.code).toBe(0);
+  for (const word of ["setup", "serve", "mcp", "help", "config"])
+    expect(help.stdout).toContain(word);
+  expect(help.stdout).not.toContain("init");
+  expect(help.stdout).not.toContain("interactive");
+
+  const lookHelp = runCli(home, root, ["look", "--help"]);
+  expect(lookHelp.stdout).toContain("--key-hint");
+
+  const doctor = runCli(home, root, ["doctor"]);
   expect(doctor.code).toBe(0);
-  expect(doctor.stdout).toContain("Dex doctor");
-  expect(doctor.stdout).toContain("git");
-  expect(doctor.stdout).not.toContain("Run `dex init --demo`");
+  expect(doctor.stdout).toContain("git version");
 });
 
-test(
-  "dex init --demo then tasks/status/next",
-  async () => {
-    const { root, home } = await createFixtureRepo();
-    const init = await dex(home, root, ["init", "--demo", "--name", "MCP Profile Hub"]);
-    expect(init.code).toBe(0);
-    expect(init.stdout).toContain("Dex is ready");
+test("setup --demo then ideas, status, look, branch, record, and help", async () => {
+  const { root, home } = await createFixtureRepo();
+  const setup = runCli(home, root, ["setup", "--demo", "--yes", "--name", "MCP Profile Hub"]);
+  expect(setup.code, setup.stderr).toBe(0);
+  expect(setup.stdout).toContain("Dex is ready");
 
-    const tasks = await dex(home, root, ["tasks"]);
-    expect(tasks.code).toBe(0);
-    expect(tasks.stdout).toContain("MCP-482");
-    expect(tasks.stdout).toContain("MCP-469");
+  const ideas = runCli(home, root, ["ideas"]);
+  expect(ideas.stdout).toContain("PD-12");
+  expect(ideas.stdout).toContain("PD-21");
 
-    const start = await dex(home, root, ["start", "MCP-482", "--runtime", "stub", "--yes"]);
-    expect(start.code).toBe(0);
-    expect(start.stdout).toContain("worktree");
+  const status = JSON.parse(runCli(home, root, ["status", "PD-12", "--json"]).stdout);
+  expect(status.focused.recommended.id).toBe("start_subtask");
 
-    const status = await dex(home, root, ["status", "MCP-482"]);
-    expect(status.code).toBe(0);
-    expect(status.stdout).toContain("MCP-482");
-    expect(status.stdout.toLowerCase()).toContain("pr");
+  const look = runCli(home, root, ["look", "ideas"]);
+  expect(look.stdout).toContain("JQL");
 
-    const next = await dex(home, root, ["next"]);
-    expect(next.code).toBe(0);
-    expect(next.stdout).toContain("Best next action");
-  },
-  { timeout: 20_000 },
-);
+  const hinted = JSON.parse(
+    runCli(home, root, [
+      "look",
+      "subtask",
+      "--key",
+      "MCP-100",
+      "--title",
+      "Hinted",
+      "--key-hint",
+      "MCP-9",
+      "--json",
+    ]).stdout,
+  );
+  expect(hinted.branch).toBe("feat/MCP-9-hinted");
+
+  expect(runCli(home, root, ["branch", "MCP-101", "List profiles API"]).stdout.trim()).toBe(
+    "feat/MCP-101-list-profiles-api",
+  );
+
+  const claim = JSON.parse(
+    runCli(home, root, [
+      "record",
+      "claim",
+      "--key",
+      "MCP-102",
+      "--agent",
+      "codex",
+      "--note",
+      "hi",
+      "--json",
+    ]).stdout,
+  );
+  expect(claim).toMatchObject({ subtaskKey: "MCP-102", agent: "codex", note: "hi" });
+
+  const idea = JSON.parse(
+    runCli(home, root, [
+      "record",
+      "idea",
+      "--key",
+      "PD-70",
+      "--title",
+      "Ranked",
+      "--rank",
+      "7",
+      "--json",
+    ]).stdout,
+  );
+  expect(idea.idea.rank).toBe(7);
+
+  const forgot = JSON.parse(runCli(home, root, ["forget", "MCP-100", "--yes", "--json"]).stdout);
+  // MCP-101 was claimed by the demo, MCP-102 by the record above.
+  expect(forgot).toMatchObject({ kind: "epic", removed: { epics: 1, subtasks: 3, claims: 2 } });
+  expect(runCli(home, root, ["forget", "PD-21", "--spec", "prd", "--yes"]).stderr).toContain(
+    "KEY_UNKNOWN",
+  );
+  expect(runCli(home, root, ["forget", "PD-12", "--spec", "banana", "--yes"]).stderr).toContain(
+    "INPUT_INVALID",
+  );
+
+  const agentHelp = runCli(home, root, ["help"]);
+  expect(agentHelp.stdout).toContain("Prefer MCP");
+  expect(runCli(home, root, ["help", "look"]).stdout).toContain("dex look spec");
+  expect(runCli(home, root, ["help", "setup"]).stdout).toContain("--demo");
+});
+
+test("errors are three formatted lines, exit 1, and never a stack trace", async () => {
+  const { root, home } = await demoProject().then(({ dex, ...rest }) => {
+    dex.close();
+    return rest;
+  });
+
+  const unknown = runCli(home, root, ["status", "PD-404"]);
+  expect(unknown.code).toBe(1);
+  expect(unknown.stderr).toContain("What failed: Unknown idea PD-404.");
+  expect(unknown.stderr).toContain("Why: IDEA_UNKNOWN");
+  expect(unknown.stderr).toContain("What you can do:");
+  expect(unknown.stderr).not.toContain("    at ");
+
+  const kind = runCli(home, root, ["look", "spec", "--key", "PD-12", "--kind", "banana", "--json"]);
+  expect(kind.code).toBe(1);
+  expect(kind.stderr).toContain("INPUT_INVALID");
+
+  const badKind = runCli(home, root, [
+    "record",
+    "spec",
+    "--idea",
+    "PD-12",
+    "--spec",
+    "banana",
+    "--title",
+    "T",
+  ]);
+  expect(badKind.code).toBe(1);
+  expect(badKind.stderr).toContain("kind");
+
+  const orphan = runCli(home, root, [
+    "record",
+    "subtask",
+    "--key",
+    "X-1",
+    "--epic",
+    "NOPE",
+    "--title",
+    "o",
+  ]);
+  expect(orphan.code).toBe(1);
+  expect(orphan.stderr).toContain("EPIC_UNKNOWN");
+
+  await writeFile(join(root, "bad.json"), JSON.stringify([{ key: "PD-77" }]), "utf8");
+  const badFile = runCli(home, root, ["record", "ideas", "--file", "bad.json"]);
+  expect(badFile.code).toBe(1);
+  expect(badFile.stderr).toContain("title");
+  expect(badFile.stderr).not.toContain("SQLITE");
+
+  const missing = runCli(home, root, ["record", "ideas", "--file", "nope.json"]);
+  expect(missing.stderr).toContain("FILE_MISSING");
+
+  const unknownCommand = runCli(home, root, ["bogus"]);
+  expect(unknownCommand.code).toBe(1);
+  expect(unknownCommand.stderr).toContain("Unknown command");
+});
+
+test("record ideas --file with a valid array stores every idea", async () => {
+  const { root, home } = await demoProject().then(({ dex, ...rest }) => {
+    dex.close();
+    return rest;
+  });
+  await writeFile(
+    join(root, "ideas.json"),
+    JSON.stringify([
+      { key: "PD-80", title: "A", maturity: "Now", status: "Ready", rank: 1 },
+      { key: "PD-81", title: "B", maturity: "Later", codebases: ["website"] },
+    ]),
+    "utf8",
+  );
+  const result = runCli(home, root, ["record", "ideas", "--file", "ideas.json", "--json"]);
+  expect(result.code, result.stderr).toBe(0);
+  const views = JSON.parse(result.stdout) as Array<{ idea: { key: string; status: string } }>;
+  expect(views.map((view) => view.idea.key)).toContain("PD-81");
+  expect(views.find((view) => view.idea.key === "PD-81")?.idea.status).toBe("Unknown");
+});

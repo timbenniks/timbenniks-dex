@@ -14,4 +14,3 @@ tmp/
 !.env.example
 *.log
 .dex-home/
-package-lock.json

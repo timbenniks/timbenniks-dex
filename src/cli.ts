@@ -1,34 +1,32 @@
-#!/usr/bin/env bun
-import { defineCommand, runMain } from "citty";
-import { Dex, formatSessions } from "./dex";
-import { doctor } from "./doctor";
-import { DexError } from "./errors";
+#!/usr/bin/env node
+import { type ArgsDef, type CommandDef, defineCommand, runCommand, showUsage } from "citty";
+import { parseCodebases } from "./codebase.ts";
+import { playbookFor } from "./config.ts";
+import { Dex } from "./dex.ts";
+import { doctor } from "./doctor.ts";
+import { DexError } from "./errors.ts";
+import { helpText } from "./help.ts";
+import { runInteractive } from "./interactive.ts";
+import { runMcp } from "./mcp.ts";
+import { maybeJoke } from "./personality.ts";
+import { askConfirm, askText, canPrompt } from "./prompt.ts";
+import { runRecord } from "./record.ts";
 import {
-  printAcceptance,
-  printDashboard,
+  describeForgotten,
+  printBoard,
   printDoctor,
-  printEnrichment,
   printError,
-  printHistory,
-  printHome,
-  printNext,
-  printPr,
-  printPrDiff,
-  printReadiness,
-  printSessions,
+  printIdeas,
+  printLook,
   printStatus,
-  printTasks,
-  printTests,
-} from "./render";
-import { VERSION } from "./version";
+} from "./render.ts";
+import { serveBoard } from "./serve.ts";
+import { applySetup, runSetupWizard } from "./setup.ts";
+import { VERSION } from "./version.ts";
+import { asSpecKind, executeLook, fillLookArgs, fillRecordArgs, pickIdeaKey } from "./wizard.ts";
 
-type SharedFlags = {
-  yes?: boolean;
-  json?: boolean;
-};
-
-async function withDex<T>(flags: SharedFlags, fn: (dex: Dex) => Promise<T>) {
-  const dex = await Dex.open({ yes: flags.yes });
+async function withDex<T>(fn: (dex: Dex) => Promise<T>) {
+  const dex = await Dex.open();
   try {
     return await fn(dex);
   } finally {
@@ -40,88 +38,90 @@ function jsonOut(value: unknown) {
   console.log(JSON.stringify(value, null, 2));
 }
 
-const yesArg = {
+const jsonArg = {
   type: "boolean" as const,
-  description: "Confirm ask-level permissions",
+  description: "JSON output. Skips prompts. Preferred for agents.",
   default: false,
 };
-const jsonArg = { type: "boolean" as const, description: "JSON output", default: false };
-const runtimeArg = {
-  type: "string" as const,
-  description: "Agent runtime: terminal | stub | acp",
+const yesArg = {
+  type: "boolean" as const,
+  description: "Skip prompts. Same as DEX_YES=1.",
+  default: false,
 };
 
-const init = defineCommand({
-  meta: { name: "init", description: "Initialize Dex in a repository" },
+const setup = defineCommand({
+  meta: {
+    name: "setup",
+    description: "Configure the Discovery board and this codebase. --demo seeds a sample board.",
+  },
   args: {
-    name: { type: "string", description: "Project name" },
-    demo: {
-      type: "boolean",
-      description: "Use the built-in demo Jira/GitHub fixtures",
-      default: false,
-    },
     yes: yesArg,
-    "jira-site": { type: "string", description: "Jira site URL" },
-    jql: { type: "string", description: "Jira JQL queue" },
-    github: { type: "string", description: "GitHub owner/repo" },
+    json: jsonArg,
+    demo: { type: "boolean", description: "Seed the demo Discovery tree", default: false },
+    name: { type: "string", description: "Board name" },
+    workspace: { type: "string", description: "Shared board id" },
+    join: { type: "boolean", description: "Join an existing board", default: false },
+    codebase: { type: "string", description: "This repo's codebase id" },
+    jql: { type: "string", description: "Discovery JQL" },
+    discovery: { type: "string", description: "Discovery project key" },
+    delivery: { type: "string", description: "Delivery project key for this repo" },
+    space: { type: "string", description: "Confluence space for this repo" },
+    parent: { type: "string", description: "Confluence parent page" },
+    base: { type: "string", description: "Git base branch" },
+    prefix: { type: "string", description: "Branch prefix" },
+    remote: { type: "string", description: "Git remote" },
+    field: { type: "string", description: "Jira field that maps tickets to repos" },
+    values: { type: "string", description: "Comma-separated field values for this repo" },
   },
   async run({ args }) {
-    await withDex({ yes: args.yes }, async (dex) => {
-      let name = args.name;
-      let demo = args.demo;
-      let jiraSite = args["jira-site"];
-      const jql = args.jql;
-      const githubRepo = args.github;
-      if (process.stdin.isTTY && process.stdout.isTTY && !args.yes && !name) {
-        const prompts = await import("@clack/prompts");
-        prompts.intro("Dex project setup");
-        const nextName = await prompts.text({
-          message: "Project name",
-          placeholder: "MCP Profile Hub",
-        });
-        if (prompts.isCancel(nextName)) {
-          prompts.cancel("Setup cancelled.");
-          process.exit(0);
-        }
-        name = String(nextName);
-        const useDemo = await prompts.confirm({
-          message: "Use demo Jira/GitHub fixtures?",
-          initialValue: true,
-        });
-        if (prompts.isCancel(useDemo)) process.exit(0);
-        demo = Boolean(useDemo);
-        if (!demo) {
-          const site = await prompts.text({
-            message: "Jira site",
-            placeholder: "https://contentstack.atlassian.net",
-            initialValue: "https://contentstack.atlassian.net",
-          });
-          if (!prompts.isCancel(site) && site) jiraSite = String(site);
-        }
-        prompts.outro("Writing .dex/");
+    await withDex(async (dex) => {
+      const hasFlags = Boolean(args.name || args.workspace || args.codebase || args.demo);
+      const project =
+        canPrompt(args) && !hasFlags
+          ? await runSetupWizard(dex)
+          : await applySetup(dex, {
+              name: args.name,
+              workspace: args.workspace,
+              join: args.join,
+              codebase: args.codebase,
+              jql: args.jql,
+              discoveryProject: args.discovery,
+              deliveryProject: args.delivery,
+              confluenceSpace: args.space,
+              parentPage: args.parent,
+              baseBranch: args.base,
+              branchPrefix: args.prefix,
+              remote: args.remote,
+              matchField: args.field,
+              matchValues: parseCodebases(args.values),
+              demo: args.demo,
+            });
+      if (args.json) {
+        jsonOut({ root: project.root, config: project.config });
+        return;
       }
-      const project = await dex.init({
-        name,
-        demo,
-        jiraSite,
-        jql,
-        githubRepo,
-      });
+      const playbook = playbookFor(project.config);
       console.log(`Dex is ready for ${project.config.project.name}.`);
-      console.log("Configuration files:");
+      console.log(`  board     ${project.config.project.id}`);
+      console.log(`  codebase  ${project.config.codebase.id}  ${project.root}`);
+      console.log(
+        `  delivery  ${playbook.delivery.project || "-"}   wiki ${playbook.confluence.space || "-"}`,
+      );
+      console.log(
+        `  git       ${project.config.git.base_branch}  ${project.config.git.branch_prefix}/`,
+      );
       console.log("  .dex/project.yaml");
-      console.log("  .dex/workflow.yaml");
-      console.log("  .dex/agents/*");
-      if (demo) console.log("Demo fixtures loaded. Because apparently YAML needed a manager.");
+      console.log("  .claude/skills/dex-discovery/SKILL.md");
+      if (args.demo) console.log("Demo board loaded. Try: dex status PD-12");
     });
   },
 });
 
 const doctorCmd = defineCommand({
-  meta: { name: "doctor", description: "Check local tooling and integrations" },
+  meta: { name: "doctor", description: "Check project config" },
   args: { json: jsonArg },
   async run({ args }) {
-    await withDex({}, async (dex) => {
+    await withDex(async (dex) => {
       const checks = await doctor(dex);
       if (args.json) jsonOut(checks);
       else printDoctor(checks);
@@ -130,578 +130,413 @@ const doctorCmd = defineCommand({
 });
 
 const projects = defineCommand({
-  meta: { name: "projects", description: "List registered Dex projects" },
+  meta: { name: "projects", description: "List registered boards and codebases" },
   args: { json: jsonArg },
   async run({ args }) {
-    await withDex({}, async (dex) => {
+    await withDex(async (dex) => {
       const list = dex.db.listProjects();
-      if (args.json) jsonOut(list);
-      else {
-        if (!list.length) console.log("No projects yet. Run dex init.");
-        for (const project of list)
-          console.log(`${project.id}  ${project.name}  ${project.rootPath}`);
+      const codebases = dex.listCodebases();
+      if (args.json) {
+        jsonOut({ projects: list, codebases });
+        return;
+      }
+      if (!list.length) console.log("No boards yet. Run dex setup.");
+      for (const project of list)
+        console.log(`${project.id}  ${project.name}  ${project.rootPath}`);
+      if (codebases.length) {
+        console.log();
+        for (const row of codebases) console.log(`${row.workspaceId}/${row.id}  ${row.rootPath}`);
       }
     });
   },
 });
 
 const project = defineCommand({
-  meta: { name: "project", description: "Show or select the current project" },
+  meta: { name: "project", description: "Show the current board and codebase" },
   args: {
-    id: { type: "positional", description: "Project id", required: false },
+    id: { type: "positional", description: "Board or codebase id", required: false },
     json: jsonArg,
   },
   async run({ args }) {
-    await withDex({}, async (dex) => {
+    await withDex(async (dex) => {
       const loaded = await dex.resolveProject(args.id);
-      if (args.json) jsonOut(loaded.config);
-      else {
-        console.log(loaded.config.project.name);
-        console.log(loaded.root);
-        console.log(
-          `work: ${loaded.config.work.provider}   github: ${loaded.config.github.provider}`,
-        );
-      }
-    });
-  },
-});
-
-const tasks = defineCommand({
-  meta: { name: "tasks", description: "Show the work queue" },
-  args: { json: jsonArg },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const { project, items, cached } = await dex.tasks();
-      const snapshots = await dex.snapshots(project);
-      if (args.json) jsonOut({ items, snapshots, cached });
-      else printTasks(project.config.project.name, items, snapshots, cached);
-    });
-  },
-});
-
-const prepare = defineCommand({
-  meta: { name: "prepare", description: "Assess whether a ticket is agent-ready" },
-  args: {
-    task: { type: "positional", description: "Task id", required: false },
-    enrich: {
-      type: "boolean",
-      description: "Run the ticket agent and propose a Jira update",
-      default: false,
-    },
-    apply: {
-      type: "boolean",
-      description: "Apply the enrichment proposal (Dex mutates Jira/demo, not the agent)",
-      default: false,
-    },
-    yes: yesArg,
-    runtime: runtimeArg,
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({ yes: args.yes }, async (dex) => {
-      const taskId = args.task ?? (await dex.next()).recommendation.taskId;
-      if (!taskId) throw new DexError("Pass a task id.", { hint: "dex prepare MCP-482" });
-      if (args.enrich) {
-        const result = await dex.enrich(taskId, {
-          apply: args.apply,
-          yes: args.yes,
-          runtime: parseRuntime(args.runtime),
-        });
-        if (args.json) jsonOut(result.proposal);
-        else {
-          printEnrichment(
-            result.proposal,
-            result.before?.score,
-            result.after?.score,
-            result.applied,
-          );
-          if (!result.applied) console.log("\nA Apply with --apply   otherwise Dex only proposed.");
-        }
+      if (args.json) {
+        jsonOut({ root: loaded.root, config: loaded.config });
         return;
       }
-      const assessment = await dex.prepare(taskId);
-      if (args.json) jsonOut(assessment);
-      else printReadiness(taskId, assessment);
+      console.log(loaded.config.project.name);
+      console.log(loaded.root);
+      console.log(`board ${loaded.config.project.id}   codebase ${loaded.config.codebase.id}`);
+      console.log(
+        `discovery ${loaded.config.discovery.project}   jql set: ${Boolean(loaded.config.discovery.jql)}`,
+      );
     });
   },
 });
 
-const start = defineCommand({
-  meta: { name: "start", description: "Start a task: worktree, branch, agent" },
+const ideas = defineCommand({
+  meta: { name: "ideas", description: "Show the local Discovery tree" },
+  args: { json: jsonArg },
+  async run({ args }) {
+    await withDex(async (dex) => {
+      const result = await dex.ideas();
+      if (args.json) jsonOut(result.views);
+      else printIdeas(result.project.config.project.name, result.views, result.lastIngestAt);
+    });
+  },
+});
+
+const idea = defineCommand({
+  meta: { name: "idea", description: "One idea plus options. Example: dex idea PD-12 --json" },
   args: {
-    task: { type: "positional", description: "Task id", required: false },
-    runtime: runtimeArg,
-    terminal: { type: "boolean", description: "Force native terminal runtime", default: false },
-    yes: yesArg,
+    key: { type: "positional", description: "Idea key", required: false },
     json: jsonArg,
+    yes: yesArg,
   },
   async run({ args }) {
-    await withDex({ yes: args.yes }, async (dex) => {
-      const runtime = args.terminal ? "terminal" : parseRuntime(args.runtime);
-      const result = await dex.start(args.task, { runtime, yes: args.yes });
-      if (args.json) jsonOut(result);
-      else {
-        console.log(`${result.item.id} · ${result.item.title}`);
-        console.log(`worktree  ${result.worktree.path}`);
-        console.log(`branch    ${result.worktree.branch}`);
-        console.log(
-          `agent     ${result.session.agent} (${result.session.runtime}) ${result.session.status}`,
-        );
-        if (result.joke) console.log(`\n${result.joke}`);
-      }
+    await withDex(async (dex) => {
+      const key = args.key || (canPrompt(args) ? await pickIdeaKey(dex) : undefined);
+      if (!key) throw new DexError("Pass an idea key.", { hint: "dex idea PD-12 --json" });
+      const status = await dex.idea(key);
+      if (args.json) jsonOut(status);
+      else printStatus(status);
+    });
+  },
+});
+
+const look = defineCommand({
+  meta: {
+    name: "look",
+    description: "Print a playbook. Example: dex look spec --key PD-12 --kind prd --json",
+  },
+  args: {
+    target: {
+      type: "positional",
+      description: "ideas | idea | spec | epic | subtask",
+      required: false,
+    },
+    key: { type: "string", description: "Idea or epic key" },
+    kind: { type: "string", description: "prd | trd | spec" },
+    title: { type: "string", description: "Subtask title" },
+    "key-hint": { type: "string", description: "Subtask key, if known, for the branch name" },
+    json: jsonArg,
+    yes: yesArg,
+  },
+  async run({ args }) {
+    await withDex(async (dex) => {
+      const lookArgs = { ...args, keyHint: args["key-hint"] };
+      const filled = canPrompt(args) ? await fillLookArgs(lookArgs) : lookArgs;
+      const result = await executeLook(dex, filled);
+      if (args.json) jsonOut(result.result);
+      else printLook(result);
     });
   },
 });
 
 const status = defineCommand({
-  meta: { name: "status", description: "Show derived status for a task or the current context" },
+  meta: {
+    name: "status",
+    description: "Options, not orders. Example: dex status PD-12 --json",
+  },
   args: {
-    task: { type: "positional", description: "Task id", required: false },
+    key: { type: "positional", description: "Idea key", required: false },
     json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      if (!args.task) {
-        const next = await dex.next();
-        if (args.json) jsonOut(next);
-        else
-          printHome({
-            projectName: next.project.config.project.name,
-            snapshots: next.snapshots,
-            recommendation: next.recommendation,
-          });
-        return;
-      }
-      const snapshot = await dex.task(args.task);
-      if (args.json) jsonOut(snapshot);
-      else printStatus(snapshot);
-    });
-  },
-});
-
-const next = defineCommand({
-  meta: { name: "next", description: "Recommend the highest-value next action" },
-  args: { json: jsonArg },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const result = await dex.next();
-      if (args.json) jsonOut(result.recommendation);
-      else printNext(result.recommendation);
-    });
-  },
-});
-
-const prs = defineCommand({
-  meta: { name: "prs", description: "List pull requests" },
-  args: { json: jsonArg },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const result = await dex.prs();
-      if (args.json) jsonOut(result.prs);
-      else {
-        if (!result.prs.length) console.log("No pull requests.");
-        for (const pr of result.prs) {
-          const unresolved = pr.conversations.filter((item) => !item.resolved).length;
-          const checks = `${pr.checks.filter((check) => check.status === "passed").length}/${pr.checks.length}`;
-          console.log(`#${pr.number}  ${pr.title}  CI ${checks}  ${unresolved} unresolved`);
-        }
-      }
-    });
-  },
-});
-
-const pr = defineCommand({
-  meta: { name: "pr", description: "Show a pull request" },
-  args: {
-    number: { type: "positional", description: "PR number", required: false },
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      if (!args.number) {
-        const result = await dex.prs();
-        if (args.json) jsonOut(result.prs);
-        else {
-          if (!result.prs.length) console.log("No pull requests.");
-          for (const item of result.prs) console.log(`#${item.number}  ${item.title}`);
-        }
-        return;
-      }
-      const result = await dex.pr(Number(args.number));
-      if (args.json) jsonOut(result);
-      else printPr(result.pr, result.stack);
-    });
-  },
-});
-
-const diff = defineCommand({
-  meta: { name: "diff", description: "Show a pull request diff with line numbers" },
-  args: {
-    target: { type: "positional", description: "Task id or PR number", required: false },
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const result = await dex.diff(args.target);
-      if (args.json) jsonOut({ pr: result.pr, diff: result.raw, stack: result.stack });
-      else printPrDiff(result.pr, result.raw, result.stack);
-    });
-  },
-});
-
-const review = defineCommand({
-  meta: { name: "review", description: "Run the review agent against a task or PR" },
-  args: {
-    target: { type: "positional", description: "Task id or PR number", required: false },
-    runtime: runtimeArg,
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const result = await dex.review(args.target, { runtime: parseRuntime(args.runtime) });
-      if (args.json) jsonOut(result);
-      else {
-        console.log(`Review ${result.session.status} for ${result.snapshot.evidence.workItem.id}`);
-        if (result.snapshot.evidence.acceptance?.length) {
-          printAcceptance(result.snapshot.evidence.acceptance);
-          console.log();
-        }
-        for (const finding of result.snapshot.evidence.findings) {
-          console.log(`- [${finding.severity}] ${finding.title}`);
-        }
-      }
-    });
-  },
-});
-
-const fix = defineCommand({
-  meta: { name: "fix", description: "Fix failing tests, CI, or review comments" },
-  args: {
-    target: { type: "positional", description: "Task id or PR number", required: false },
-    runtime: runtimeArg,
     yes: yesArg,
-    json: jsonArg,
   },
   async run({ args }) {
-    await withDex({ yes: args.yes }, async (dex) => {
-      const result = await dex.fix(args.target, {
-        runtime: parseRuntime(args.runtime),
-        yes: args.yes,
-      });
-      if (args.json) jsonOut(result);
-      else {
-        console.log(`Fix ${result.session.status} for ${result.snapshot.evidence.workItem.id}`);
-        if (result.joke) console.log(result.joke);
+    await withDex(async (dex) => {
+      const key = args.key || (canPrompt(args) ? await pickIdeaKey(dex) : undefined);
+      const result = await dex.status(key);
+      if (args.json) {
+        jsonOut(result);
+        return;
       }
-    });
-  },
-});
-
-const test = defineCommand({
-  meta: { name: "test", description: "Run configured project test commands" },
-  args: {
-    target: { type: "positional", description: "Task id", required: false },
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const result = await dex.test(args.target);
-      if (args.json) jsonOut(result.runs);
-      else {
-        printTests(result.runs);
-        if (result.joke) console.log(`\n${result.joke}`);
+      if (!result.focused) {
+        printIdeas(result.project.config.project.name, result.views, result.lastIngestAt);
+        return;
       }
+      if (!key) console.log(`Most mature idea on the board: ${result.focused.idea.key}\n`);
+      printStatus(result.focused);
+      console.log(`\n${maybeJoke("status")}`);
     });
   },
 });
 
-const sessions = defineCommand({
-  meta: { name: "sessions", description: "List agent sessions" },
-  args: { json: jsonArg },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const runs = await dex.sessions();
-      if (args.json) jsonOut(runs);
-      else {
-        const grouped = formatSessions(runs);
-        printSessions(grouped.active, grouped.recent);
-      }
-    });
+const record = defineCommand({
+  meta: {
+    name: "record",
+    description:
+      "Store what you fetched. Example: dex record epic --key MCP-100 --idea PD-12 --title Epic --json",
   },
-});
-
-const attach = defineCommand({
-  meta: { name: "attach", description: "Attach to an active agent session" },
   args: {
-    target: { type: "positional", description: "Task id", required: false },
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const session = await dex.attach(args.target);
-      console.log(`Attached to ${session.workItemId} (${session.agent}).`);
-    });
-  },
-});
-
-const send = defineCommand({
-  meta: { name: "send", description: "Send a follow-up prompt to a running ACP session" },
-  args: {
-    target: { type: "positional", description: "Task id", required: true },
-    message: { type: "positional", description: "Follow-up text", required: true },
+    kind: {
+      type: "positional",
+      description: "idea | ideas | spec | epic | subtask | dod | claim | release | codebase",
+      required: false,
+    },
+    key: { type: "string" },
+    title: { type: "string" },
+    idea: { type: "string", description: "Parent idea key" },
+    epic: { type: "string", description: "Parent epic key" },
+    maturity: { type: "string" },
+    status: { type: "string" },
+    rank: { type: "string", description: "Board rank (idea)" },
+    url: { type: "string" },
+    "page-id": { type: "string", description: "Confluence page id (spec)" },
+    spec: { type: "string", description: "prd | trd | spec" },
+    agent: { type: "string" },
+    note: { type: "string", description: "Claim note" },
+    text: { type: "string", description: "DoD item" },
+    done: { type: "boolean", default: false },
+    dod: { type: "string", description: "Comma-separated DoD items" },
+    file: { type: "string", description: "JSON file for record ideas" },
+    codebase: { type: "string", description: "Codebase id, or comma-separated ids" },
     json: jsonArg,
+    yes: yesArg,
   },
   async run({ args }) {
-    await withDex({}, async (dex) => {
-      const session = await dex.send(args.target, args.message);
-      if (args.json) jsonOut(session);
-      else {
-        console.log(`Sent to ${session.workItemId} (${session.agent}).`);
-        if (typeof session.metadata?.lastActivity === "string") {
-          console.log(session.metadata.lastActivity);
-        }
+    await withDex(async (dex) => {
+      const recordArgs = { ...args, pageId: args["page-id"] };
+      const filled = canPrompt(args) ? await fillRecordArgs(recordArgs) : recordArgs;
+      const result = await runRecord(dex, filled);
+      if (args.json) {
+        jsonOut(result);
+        return;
       }
+      console.log("Recorded.");
+      console.log(maybeJoke("record"));
     });
   },
 });
 
-const permit = defineCommand({
-  meta: { name: "permit", description: "Allow or deny a pending ACP tool permission" },
+const branch = defineCommand({
+  meta: {
+    name: "branch",
+    description: 'Print feat/KEY-slug. Example: dex branch MCP-101 "List profiles API" --json',
+  },
   args: {
-    target: { type: "positional", description: "Task id", required: true },
-    allow: { type: "boolean", description: "Allow the pending tool", default: false },
-    deny: { type: "boolean", description: "Deny the pending tool", default: false },
+    key: { type: "positional", required: false },
+    title: { type: "positional", required: false },
     json: jsonArg,
+    yes: yesArg,
   },
   async run({ args }) {
-    if (args.allow === args.deny) {
-      throw new DexError("Pass --allow or --deny.", { code: "PERMIT_AMBIGUOUS" });
-    }
-    await withDex({}, async (dex) => {
-      const session = await dex.resolveAcpPermission(args.target, args.allow ? "allow" : "deny");
-      if (args.json) jsonOut(session);
-      else console.log(`${args.allow ? "Allowed" : "Denied"} ${session.workItemId}.`);
-    });
-  },
-});
-
-const stop = defineCommand({
-  meta: { name: "stop", description: "Stop an agent session" },
-  args: {
-    target: { type: "positional", description: "Task id", required: true },
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const session = await dex.stop(args.target);
-      console.log(`Stopped ${session.workItemId}.`);
-    });
-  },
-});
-
-const sync = defineCommand({
-  meta: { name: "sync", description: "Refresh Jira, git, and GitHub state" },
-  args: { json: jsonArg },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const result = await dex.sync();
-      if (args.json) jsonOut({ cached: result.cached, warning: result.warning });
-      else if (result.warning) console.log(`Synced with warnings: ${result.warning}`);
-      else console.log("Synced.");
-    });
-  },
-});
-
-const auth = defineCommand({
-  meta: { name: "auth", description: "Manage credentials" },
-  subCommands: {
-    jira: defineCommand({
-      meta: { name: "jira", description: "Log in to Jira via Atlassian CLI (acli)" },
-      args: {
-        site: {
-          type: "string",
-          description: "Atlassian site (default contentstack.atlassian.net)",
-        },
-        email: { type: "string", description: "Atlassian account email (token login)" },
-        token: { type: "string", description: "API token (or set DEX_JIRA_TOKEN)" },
-        web: {
-          type: "boolean",
-          description: "OAuth in the browser (default when no token is passed)",
-          default: false,
-        },
-      },
-      async run({ args }) {
-        const token = args.token || process.env.DEX_JIRA_TOKEN;
-        const web = args.web || !token;
-        if (!web && !args.email) {
-          throw new DexError("Pass --email with --token, or use --web.", { code: "JIRA_AUTH" });
-        }
-        await withDex({}, async (dex) => {
-          await dex.authJira({
-            site: args.site,
-            email: args.email,
-            token: web ? undefined : token,
-            web,
-          });
-          console.log("Connected.");
-          console.log("Jira is authenticated through acli.");
+    await withDex(async (dex) => {
+      const key = args.key || (canPrompt(args) ? await askText("Subtask key") : "");
+      const title = args.title || (canPrompt(args) ? await askText("Title") : "");
+      if (!key || !title) {
+        throw new DexError("Pass KEY and TITLE.", {
+          hint: 'dex branch MCP-101 "List profiles API" --json',
         });
-      },
-    }),
+      }
+      const name = await dex.branchName(key, title);
+      if (args.json) jsonOut({ branch: name });
+      else console.log(name);
+    });
   },
-  run() {
-    console.log("dex auth jira                  # browser OAuth via acli");
-    console.log("dex auth jira --email you@x.com --token $DEX_JIRA_TOKEN");
+});
+
+const forget = defineCommand({
+  meta: {
+    name: "forget",
+    description:
+      "Remove a key from the cache. Ideas take their specs, epics, and subtasks. Example: dex forget MCP-101 --yes",
+  },
+  args: {
+    key: { type: "positional", description: "Idea, epic, or subtask key", required: false },
+    spec: { type: "string", description: "Only remove this spec on the idea: prd | trd | spec" },
+    json: jsonArg,
+    yes: yesArg,
+  },
+  async run({ args }) {
+    await withDex(async (dex) => {
+      const key = args.key || (canPrompt(args) ? await askText("Key to forget") : "");
+      if (!key) throw new DexError("Pass a key.", { hint: "dex forget MCP-101 --yes" });
+      const spec = args.spec ? asSpecKind(args.spec) : undefined;
+      if (canPrompt(args)) {
+        const what = spec
+          ? `the ${spec.toUpperCase()} on ${key}`
+          : `${key} and everything under it`;
+        if (!(await askConfirm(`Forget ${what}?`))) {
+          console.log("Kept.");
+          return;
+        }
+      }
+      const result = await dex.forget(key, spec);
+      if (args.json) jsonOut(result);
+      else console.log(describeForgotten(result));
+    });
+  },
+});
+
+const board = defineCommand({
+  meta: { name: "board", description: "Print the local Discovery board" },
+  args: { json: jsonArg },
+  async run({ args }) {
+    await withDex(async (dex) => {
+      const result = await dex.board();
+      if (args.json) jsonOut(result);
+      else printBoard(result);
+    });
+  },
+});
+
+const serve = defineCommand({
+  meta: { name: "serve", description: "Localhost Discovery board" },
+  args: {
+    port: { type: "string", description: "Port", default: "8787" },
+  },
+  async run({ args }) {
+    const dex = await Dex.open();
+    let started: Awaited<ReturnType<typeof serveBoard>>;
+    try {
+      started = await serveBoard(dex, Number(args.port) || 8787);
+    } catch (error) {
+      dex.close();
+      throw error;
+    }
+    console.log(`Dex board  ${started.url}`);
+    console.log("Ctrl-C to stop.");
+    await new Promise<void>((resolve) => {
+      const stop = async () => {
+        await started.stop();
+        dex.close();
+        resolve();
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+    });
+  },
+});
+
+const mcp = defineCommand({
+  meta: { name: "mcp", description: "MCP stdio server for local agents" },
+  async run() {
+    await withDex((dex) => runMcp(dex));
+  },
+});
+
+const interactive = defineCommand({
+  meta: { name: "interactive", description: "Interactive menu", hidden: true },
+  async run() {
+    await withDex((dex) => runInteractive(dex));
   },
 });
 
 const configCmd = defineCommand({
-  meta: { name: "config", description: "Show Dex paths and global config" },
+  meta: { name: "config", description: "Show resolved Dex config and paths" },
   args: { json: jsonArg },
   async run({ args }) {
-    await withDex({}, async (dex) => {
-      if (args.json) jsonOut({ paths: dex.paths, global: dex.global });
-      else {
-        console.log(`config   ${dex.paths.configFile}`);
-        console.log(`db       ${dex.paths.dbFile}`);
-        console.log(`logs     ${dex.paths.logsDir}`);
-        console.log(`trees    ${dex.paths.worktreesRoot}`);
-      }
-    });
-  },
-});
-
-const approve = defineCommand({
-  meta: { name: "approve", description: "Record human approval for a task" },
-  args: {
-    task: { type: "positional", description: "Task id", required: true },
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const snapshot = await dex.approve(args.task);
-      if (args.json) jsonOut(snapshot);
-      else {
-        console.log(`Human approval acquired.`);
-        console.log(`The ancient ritual is complete.`);
-        console.log();
-        printStatus(snapshot);
-      }
-    });
-  },
-});
-
-const merge = defineCommand({
-  meta: { name: "merge", description: "Merge a ready PR and close the Jira ticket" },
-  args: {
-    task: { type: "positional", description: "Task id", required: false },
-    yes: yesArg,
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({ yes: args.yes }, async (dex) => {
-      const snapshot = await dex.merge(args.task, { yes: args.yes });
-      if (args.json) jsonOut(snapshot);
-      else {
-        console.log(`Merged ${snapshot.evidence.workItem.id}.`);
-        console.log();
-        printStatus(snapshot);
-      }
-    });
-  },
-});
-
-const history = defineCommand({
-  meta: { name: "history", description: "Show the activity timeline" },
-  args: {
-    target: { type: "positional", description: "Task id", required: false },
-    json: jsonArg,
-  },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      const events = await dex.history(args.target);
-      if (args.json) jsonOut(events);
-      else printHistory(events);
-    });
-  },
-});
-
-const cockpit = defineCommand({
-  meta: {
-    name: "cockpit",
-    description: "Open the TUI or print a text dashboard",
-    hidden: true,
-  },
-  args: { json: jsonArg },
-  async run({ args }) {
-    await withDex({}, async (dex) => {
-      if (!process.stdout.isTTY || process.env.DEX_NO_TUI === "1") {
-        try {
-          await printDashboard(dex);
-        } catch {
-          console.log(`Dex v${VERSION}`);
-          console.log("Run `dex init --demo` in a git repo to see the workflow.");
-          console.log("Run `dex doctor` to inspect the local environment.");
-        }
-        return;
-      }
+    await withDex(async (dex) => {
+      const project = await dex.resolveProject().catch((error) => {
+        if (error instanceof DexError) return undefined;
+        throw error;
+      });
       if (args.json) {
-        const nextResult = await dex.next();
-        jsonOut(nextResult);
+        jsonOut({ paths: dex.paths, root: project?.root, config: project?.config });
         return;
       }
-      const { launchTui } = await import("./tui");
-      await launchTui(dex);
+      console.log(`home      ${dex.paths.configDir}`);
+      console.log(`db        ${dex.paths.dbFile}`);
+      if (!project) {
+        console.log("No project resolved from this directory. Run dex setup.");
+        return;
+      }
+      console.log(`board     ${project.config.project.id}`);
+      console.log(`codebase  ${project.config.codebase.id}  ${project.root}`);
+      for (const entry of project.config.codebases) {
+        const values = entry.match.values.join(", ") || "(no field values)";
+        const playbook = playbookFor(project.config, entry.id);
+        console.log(
+          `  ${entry.id}  ${entry.match.field}=${values}  jira ${playbook.delivery.project || "-"}  wiki ${playbook.confluence.space || "-"}`,
+        );
+      }
     });
   },
 });
+
+const helpCmd = defineCommand({
+  meta: {
+    name: "help",
+    description: "Agent-oriented help. Topics: look, record, status, setup, mcp",
+  },
+  args: {
+    topic: {
+      type: "positional",
+      description: "look | record | status | setup | mcp",
+      required: false,
+    },
+  },
+  async run({ args }) {
+    console.log(helpText(args.topic));
+  },
+});
+
+const codebases = defineCommand({
+  meta: { name: "codebases", description: "List codebases on the shared board" },
+  args: { json: jsonArg },
+  async run({ args }) {
+    await withDex(async (dex) => {
+      const rows = dex.listCodebases();
+      if (args.json) jsonOut(rows);
+      else if (!rows.length) console.log("No codebases yet. Run dex setup in each repo.");
+      else {
+        for (const row of rows)
+          console.log(`${row.workspaceId}/${row.id}  ${row.name}  ${row.rootPath}`);
+      }
+    });
+  },
+});
+
+const subCommands = {
+  interactive,
+  help: helpCmd,
+  setup,
+  doctor: doctorCmd,
+  codebases,
+  projects,
+  project,
+  ideas,
+  idea,
+  look,
+  status,
+  record,
+  forget,
+  branch,
+  board,
+  serve,
+  mcp,
+  config: configCmd,
+};
 
 const main = defineCommand({
   meta: {
     name: "dex",
     version: VERSION,
-    description: "Local-first AI engineering orchestration",
+    description:
+      "Discovery playbook and local memory. Humans: bare dex is a menu. Agents: prefer MCP (dex mcp). CLI accepts flags + --json. dex help",
   },
-  args: {
-    json: jsonArg,
-  },
-  default: "cockpit",
-  subCommands: {
-    cockpit,
-    init,
-    doctor: doctorCmd,
-    projects,
-    project,
-    tasks,
-    prepare,
-    start,
-    status,
-    next,
-    prs,
-    pr,
-    diff,
-    review,
-    fix,
-    test,
-    sessions,
-    attach,
-    send,
-    permit,
-    stop,
-    sync,
-    auth,
-    config: configCmd,
-    history,
-    approve,
-    merge,
-  },
+  subCommands,
+  // Bare `dex` opens the menu. citty would also run a parent `run` after every
+  // subcommand, so the menu lives in a hidden subcommand instead.
+  default: "interactive",
 });
 
-function parseRuntime(value?: string) {
-  if (!value) return undefined;
-  if (value === "terminal" || value === "stub" || value === "acp") return value;
-  throw new DexError(`Unknown runtime ${value}.`, { hint: "Use terminal, stub, or acp." });
-}
-
-runMain(main).catch((error) => {
+// citty's runMain prints raw errors and exits before any .catch() can format them,
+// so drive the command ourselves and own the error output.
+const rawArgs = process.argv.slice(2);
+try {
+  if (rawArgs.includes("--help") || rawArgs.includes("-h")) {
+    const sub = subCommands[rawArgs[0] as keyof typeof subCommands] as
+      | CommandDef<ArgsDef>
+      | undefined;
+    await (sub ? showUsage(sub, main) : showUsage(main));
+  } else if (rawArgs.length === 1 && (rawArgs[0] === "--version" || rawArgs[0] === "-v")) {
+    console.log(VERSION);
+  } else {
+    await runCommand(main, { rawArgs });
+  }
+} catch (error) {
   printError(error);
   process.exit(1);
-});
+}

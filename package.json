@@ -1,44 +1,51 @@
 {
   "name": "dex",
-  "version": "0.1.0",
-  "description": "Local-first AI engineering orchestration TUI",
+  "version": "0.2.0",
+  "description": "Discovery playbook and local memory for local coding agents",
   "type": "module",
   "bin": {
-    "dex": "./src/cli.ts"
+    "dex": "./dist/cli.js"
   },
+  "files": [
+    "dist",
+    "skills"
+  ],
   "scripts": {
-    "dex": "bun src/cli.ts",
-    "start": "bun src/cli.ts",
-    "test": "bun test",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
+    "dex": "node src/cli.ts",
+    "prepare": "npm run build",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "lint": "biome check src test",
     "format": "biome format --write src test",
     "typecheck": "tsc --noEmit",
-    "docs:dev": "bun install --cwd website && bun run --cwd website dev",
-    "docs:build": "bun install --cwd website && bun run --cwd website build",
-    "docs:preview": "bun install --cwd website && bun run --cwd website preview"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "docs:dev": "npm --prefix website install && npm --prefix website run dev",
+    "docs:build": "npm --prefix website install && npm --prefix website run build",
+    "docs:preview": "npm --prefix website install && npm --prefix website run preview"
   },
   "engines": {
-    "bun": ">=1.1.0"
+    "node": ">=22.18.0"
   },
   "keywords": [
     "dex",
-    "tui",
     "cli",
-    "orchestration",
+    "discovery",
     "jira",
-    "github"
+    "mcp"
   ],
   "license": "MIT",
   "dependencies": {
     "@clack/prompts": "^1.7.0",
-    "@opentui/core": "^0.5.6",
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "citty": "^0.2.2",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.10",
-    "@types/bun": "^1.4.0",
-    "typescript": "^7.0.2"
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.0"
   }
 }

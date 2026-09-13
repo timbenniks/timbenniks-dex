@@ -1,251 +1,173 @@
-export type StatusGroup = "backlog" | "ready" | "active" | "review" | "done" | "unknown";
+export type SpecKind = "prd" | "trd" | "spec";
 
-export type DexTaskState =
-  | "BACKLOG"
-  | "AGENT_READY"
-  | "IMPLEMENTING"
-  | "VALIDATING"
-  | "PR_OPEN"
-  | "AI_REVIEW"
-  | "FIXING"
-  | "HUMAN_REVIEW"
-  | "READY_TO_MERGE"
-  | "DONE"
-  | "BLOCKED"
-  | "FAILED";
+export type DodItem = {
+  text: string;
+  done: boolean;
+};
 
-export type PermissionValue = "automatic" | "ask" | "human" | "disabled";
-
-export type AgentRole = "implementation" | "review" | "fix" | "ticket" | "test";
-
-export type RuntimeKind = "acp" | "terminal" | "stub";
-
-export type WorkItem = {
-  id: string;
-  provider: string;
+export type Idea = {
+  key: string;
   title: string;
   description?: string;
   status: string;
-  statusGroup: StatusGroup;
-  priority?: string;
-  assignee?: { id: string; name: string };
-  labels: string[];
+  maturity: string;
+  rank: number;
   url?: string;
   updatedAt?: string;
-  createdAt?: string;
-  raw?: unknown;
+  codebases?: string[];
 };
 
-export type WorkItemPatch = {
-  title?: string;
-  description?: string;
-  labels?: string[];
+export type Spec = {
+  ideaKey: string;
+  kind: SpecKind;
+  title: string;
+  pageId?: string;
+  url?: string;
 };
 
-export type ReadinessCheck = {
+export type Epic = {
+  key: string;
+  ideaKey: string;
+  title: string;
+  status: string;
+  codebases?: string[];
+};
+
+export type Subtask = {
+  key: string;
+  epicKey: string;
+  title: string;
+  status: string;
+  branch: string;
+  dod: DodItem[];
+  codebases?: string[];
+};
+
+export type Claim = {
+  subtaskKey: string;
+  agent: string;
+  note?: string;
+  startedAt: string;
+};
+
+export type Completeness = {
+  specs: number;
+  delivery: number;
+  work: number;
+  dod: number;
+  overall: number;
+  prd: boolean;
+  trd: boolean;
+  epicCount: number;
+  subtasksDone: number;
+  subtasksTotal: number;
+  dodDone: number;
+  dodTotal: number;
+};
+
+export type StatusOption = {
   id: string;
   label: string;
-  state: "pass" | "warn" | "fail";
-  reason?: string;
 };
 
-export type ReadinessAssessment = {
-  score: number;
-  checks: ReadinessCheck[];
-  suggestions: string[];
+export type SubtaskView = Subtask & {
+  claim?: Claim;
+  claimStale?: boolean;
+  here?: boolean;
 };
 
-export type AcceptanceCheck = {
+export type EpicView = Epic & {
+  subtasks: SubtaskView[];
+};
+
+export type IdeaView = {
+  idea: Idea;
+  specs: Spec[];
+  epics: EpicView[];
+  completeness: Completeness;
+  claims: Claim[];
+};
+
+export type IdeaStatus = IdeaView & {
+  recommended?: StatusOption;
+  options: StatusOption[];
+  why: string;
+};
+
+export type BoardColumn = {
+  maturity: string;
+  ideas: IdeaView[];
+};
+
+export type Board = {
+  projectName: string;
+  projectId: string;
+  codebaseId?: string;
+  lastIngestAt?: string;
+  ingestStale: boolean;
+  openClaims: number;
+  columns: BoardColumn[];
+};
+
+export type CodebaseMapEntry = {
   id: string;
-  criterion: string;
-  state: "pass" | "warn" | "fail";
-  reason: string;
-};
-
-export type CheckResult = {
   name: string;
-  status: "queued" | "running" | "passed" | "failed" | "cancelled" | "unknown";
-  url?: string;
-  description?: string;
+  field: string;
+  values: string[];
+  root?: string;
+  deliveryProject?: string;
+  confluenceSpace?: string;
+  parentPage?: string;
 };
 
-export type Review = {
-  id: string;
-  author: string;
-  state: string;
-  body?: string;
-  submittedAt?: string;
+export type LookIdeas = {
+  project: string;
+  jql: string;
+  maturityField: string;
+  maturityOrder: string[];
+  fields: string[];
+  rankHint: string;
+  codebaseField?: string;
+  thisCodebase?: string;
+  codebases?: CodebaseMapEntry[];
 };
 
-export type ReviewConversation = {
-  id: string;
-  file?: string;
-  line?: number;
-  body: string;
-  resolved: boolean;
-  author?: string;
+export type LookIdea = {
+  key: string;
+  cached?: IdeaView;
+  fetch: string;
 };
 
-export type PullRequest = {
-  number: number;
+export type LookSpec = {
+  ideaKey: string;
+  kind: SpecKind;
+  space: string;
+  parentPage: string;
   title: string;
-  body?: string;
-  url: string;
-  headRef: string;
-  baseRef: string;
-  additions: number;
-  deletions: number;
-  changedFiles: number;
-  mergeable?: boolean;
-  reviewDecision?: string;
-  state: "open" | "merged" | "closed";
-  checks: CheckResult[];
-  reviews: Review[];
-  conversations: ReviewConversation[];
-  linkedWorkItemIds: string[];
-  headSha?: string;
-  files?: string[];
+  template: string;
+  remoteLink: string;
+  codebase: string;
 };
 
-export type ChangeLayer = {
-  id: string;
-  name: string;
-  summary: string;
-  files: string[];
-  dependsOn: string[];
+export type LookEpic = {
+  ideaKey: string;
+  deliveryProject: string;
+  epicType: string;
+  linkType: string;
+  recipe: string;
+  codebase: string;
 };
 
-export type ChangeCohort = {
-  id: string;
-  name: string;
-  reason: string;
-  layers: ChangeLayer[];
-};
-
-export type ChangeStack = {
-  prNumber?: number;
-  cohorts: ChangeCohort[];
-};
-
-export type ReviewFinding = {
-  id: string;
-  severity: "info" | "low" | "medium" | "high" | "critical";
-  title: string;
-  explanation: string;
-  file?: string;
-  startLine?: number;
-  endLine?: number;
-  source: "dex-agent" | "github-review" | "copilot" | "human" | "ci";
-  status: "open" | "resolved" | "dismissed";
-  createdAt: string;
-};
-
-export type DexEvent = {
-  id: string;
-  projectId: string;
-  taskId?: string;
-  sessionId?: string;
-  prNumber?: number;
-  type: string;
-  timestamp: string;
-  summary: string;
-  metadata?: unknown;
-};
-
-export type Recommendation = {
-  taskId?: string;
-  action:
-    | "start"
-    | "enrich"
-    | "review"
-    | "fix"
-    | "test"
-    | "attach"
-    | "open-pr"
-    | "wait"
-    | "request-review"
-    | "merge"
-    | "idle";
-  reason: string;
-  priority: number;
-  title?: string;
-};
-
-export type AgentRunInput = {
-  projectId: string;
-  workItemId: string;
-  role: AgentRole;
-  agent: string;
-  runtime: RuntimeKind;
-  worktreePath: string;
-  branch: string;
-  prompt: string;
-  command?: string;
-  yes?: boolean;
-  autoAllow?: boolean;
-};
-
-export type AgentSession = {
-  id: string;
-  projectId: string;
-  workItemId: string;
-  runtime: RuntimeKind;
-  agent: string;
-  role: AgentRole;
-  status: "running" | "completed" | "failed" | "stopped";
-  worktreeId?: string;
-  tmuxSession?: string;
-  pid?: number;
-  startedAt: string;
-  completedAt?: string;
-  metadata?: Record<string, unknown>;
-};
-
-export type WorktreeRecord = {
-  id: string;
-  projectId: string;
-  workItemId: string;
-  path: string;
+export type LookSubtask = {
+  epicKey: string;
+  deliveryProject: string;
+  subtaskType: string;
   branch: string;
   baseBranch: string;
-  status: "active" | "removed";
-  createdAt: string;
-};
-
-export type TestRunRecord = {
-  id: string;
-  projectId: string;
-  workItemId?: string;
-  name: string;
-  command: string;
-  status: "queued" | "running" | "passed" | "failed" | "cancelled";
-  exitCode?: number;
-  durationMs?: number;
-  startedAt: string;
-  outputPath?: string;
-};
-
-export type TaskEvidence = {
-  workItem: WorkItem;
-  readiness?: ReadinessAssessment;
-  worktree?: WorktreeRecord;
-  agent?: AgentSession;
-  tests: TestRunRecord[];
-  pr?: PullRequest;
-  findings: ReviewFinding[];
-  acceptance?: AcceptanceCheck[];
-  changeStack?: ChangeStack;
-  blocked?: boolean;
-  blockReason?: string;
-  humanApproved: boolean;
-  humanReviewRequired: boolean;
-  cached?: boolean;
-};
-
-export type TaskSnapshot = {
-  evidence: TaskEvidence;
-  state: DexTaskState;
-  recommendation: Recommendation;
+  remote: string;
+  repoRoot: string;
+  codebase: string;
+  dodFormat: string;
 };
 
 export type ProjectRecord = {

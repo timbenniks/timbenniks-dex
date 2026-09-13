@@ -1,51 +1,16 @@
 # Contributing
 
-Dex is a Bun TypeScript package. The product is the TUI and CLI under `src/`. This VitePress site lives in `website/`.
-
-## Product
-
-From the repo root:
-
 ```bash
-bun install
-bun test
-bun run typecheck
-bun run lint
+npm install          # also builds dist/
+npm test             # vitest
+npm run typecheck
+npm run lint
+npm run dex -- status --json   # run src/ directly under Node
+npm run docs:dev
 ```
 
-Isolate Dex's database from your real home:
+`npm run check` runs typecheck, lint, and tests together. CI runs the same on Node 22 and 24.
 
-```bash
-export DEX_HOME=/tmp/dex-dev
-export DEX_NO_TUI=1
-export DEX_YES=1
-bun src/cli.ts init --demo --yes
-```
+Use `DEX_HOME` to isolate the database; the tests do this for every fixture. Keep Dex off Atlassian. Tools do operations. The skill is the manual.
 
-In-repo markdown for GitHub browsing: [`docs/guides`](https://github.com/timbenniks/timbenniks-dex/tree/main/docs/guides). Implementation history: [`docs/phases`](https://github.com/timbenniks/timbenniks-dex/tree/main/docs/phases).
-
-## Documentation site
-
-```bash
-cd website
-bun install
-bun run dev
-```
-
-```bash
-bun run build      # .vitepress/dist
-bun run preview
-```
-
-From the Dex repo root (installs website deps automatically):
-
-```bash
-npm run docs:dev      # or: bun run docs:dev
-npm run docs:build
-```
-
-Edit Markdown under `website/`. Config is `website/.vitepress/config.ts`. Please keep command names, YAML keys, and permission behavior matching `src/` — do not document v1.5 features (notifications, metrics product, natural-language shell).
-
-## License
-
-MIT.
+Source layout: `src/cli.ts` (commands), `src/dex.ts` (the API the CLI and MCP share), `src/mcp.ts` (MCP server on the official SDK), `src/schemas.ts` (input validation shared by both), `src/db.ts` (SQLite via `node:sqlite`), `src/config.ts` (project and workspace YAML).

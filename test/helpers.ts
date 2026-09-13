@@ -1,53 +1,47 @@
-import { afterEach } from "bun:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCommand } from "../src/process";
+import { afterEach } from "vitest";
+import { Dex } from "../src/dex.ts";
+import { applySetup, type SetupInput } from "../src/setup.ts";
 
 const fixtures: string[] = [];
 
 afterEach(async () => {
-  for (const dir of fixtures.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
-  }
+  for (const dir of fixtures.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
 export async function tempDir(prefix = "dex") {
-  const dir = join("/tmp", `${prefix}-${crypto.randomUUID()}`);
-  await mkdir(dir, { recursive: true });
+  const dir = await mkdtemp(join(tmpdir(), `${prefix}-`));
   fixtures.push(dir);
   return dir;
 }
 
+/** An empty git repo plus an isolated DEX_HOME. */
 export async function createFixtureRepo() {
   const root = await tempDir("dex-repo");
   const home = await tempDir("dex-home");
-  await writeFile(
-    join(root, "package.json"),
-    JSON.stringify(
-      {
-        name: "mcp-profile-hub",
-        private: true,
-        scripts: {
-          lint: "echo lint ok",
-          typecheck: "echo types ok",
-          test: "echo 184/184",
-          "test:e2e": "echo e2e 17/17",
-        },
-      },
-      null,
-      2,
-    ),
-  );
-  await writeFile(join(root, "README.md"), "# fixture\n");
-  await runCommand("git", ["init", "-b", "main"], { cwd: root, timeoutMs: 10_000 });
-  await runCommand("git", ["config", "user.email", "dex@test"], { cwd: root, timeoutMs: 5_000 });
-  await runCommand("git", ["config", "user.name", "Dex Test"], { cwd: root, timeoutMs: 5_000 });
-  await runCommand("git", ["config", "commit.gpgsign", "false"], { cwd: root, timeoutMs: 5_000 });
-  await runCommand("git", ["add", "-A"], { cwd: root, timeoutMs: 5_000 });
-  await runCommand("git", ["-c", "commit.gpgsign=false", "commit", "-m", "init"], {
-    cwd: root,
-    env: { GIT_TERMINAL_PROMPT: "0" },
-    timeoutMs: 10_000,
-  });
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
   return { root, home };
+}
+
+/** A repo with the demo board already set up. Caller closes `dex`. */
+export async function demoProject(input: Partial<SetupInput> = {}) {
+  const { root, home } = await createFixtureRepo();
+  const dex = await Dex.open({ cwd: root, home });
+  const project = await applySetup(dex, { name: "MCP Profile Hub", demo: true, ...input });
+  return { root, home, dex, project };
+}
+
+export const CLI = join(import.meta.dirname, "../src/cli.ts");
+
+/** Run the CLI as a child process, the way users and agents do. */
+export function runCli(home: string, cwd: string, args: string[]) {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    cwd,
+    env: { ...process.env, DEX_HOME: home, NO_COLOR: "1", CI: "true" },
+    encoding: "utf8",
+  });
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }

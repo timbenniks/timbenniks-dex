@@ -1,150 +1,22 @@
 # Configuration
 
-Dex splits config into **project** (checked in with the repo), **workflow** (permissions and gates), and **global** (machine-local). Secrets never go in YAML.
-
-```text
-<repo>/
-  .dex/
-    project.yaml      # providers, agents, tests
-    workflow.yaml     # permissions, merge gates, Jira transitions
-    agents/*.md       # briefs sent to each role
-
-~/.config/dex/        # or $DEX_HOME
-  config.yaml         # theme, default agent
-  projects.yaml       # registered project roots
-  dex.db              # SQLite
-  secrets.json        # unused for Jira; acli owns tokens
-
-~/.local/state/dex/logs/
-~/.dex/worktrees/<project-id>/<task-id>/
-```
-
-`dex config` prints the resolved paths. `DEX_HOME` relocates all of the above into one directory (tests and CI use this).
-
-## Project: `.dex/project.yaml`
-
-`dex init` writes this. Demo vs live differs mainly in `work.provider`, `github.provider`, and agent `runtime`.
+`dex setup` writes this repo's `.dex/project.yaml` and a shared workspace playbook (JQL, delivery, Confluence, codebase map).
 
 ```yaml
-version: 1
+version: 2
+workspace: mcp-profile-hub
 project:
   name: MCP Profile Hub
   id: mcp-profile-hub
-  root: .                         # resolved against the git root
+  root: .
+codebase:
+  id: api
 git:
   remote: origin
   base_branch: main
-github:
-  repo: acme/mcp-profile-hub      # owner/repo; omit if origin is already GitHub
-  provider: gh                    # gh | demo
-work:
-  provider: jira                  # jira | demo
-jira:
-  site: https://contentstack.atlassian.net
-  queue:
-    jql: assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, updated DESC
-  fields: [summary, status, priority, assignee, labels, description]
-  status_groups:
-    ready: [To Do, Ready for Development]
-    active: [In Progress]
-    review: [In Review]
-    done: [Done]
-    backlog: [Backlog]
-agents:
-  default: implementation
-  implementation:
-    runtime: terminal             # terminal | acp | stub
-    agent: claude                 # claude | codex | pi | cursor | cursor-agent | stub
-    # command: claude             # optional binary + args as one string
-    instructions: .dex/agents/implementation.md
-  review:
-    runtime: terminal
-    agent: claude
-    instructions: .dex/agents/review.md
-  fix:
-    runtime: terminal
-    agent: claude
-    instructions: .dex/agents/fix.md
-  ticket:
-    runtime: terminal
-    agent: claude
-    instructions: .dex/agents/ticket.md
-  # test:                         # optional extra test agent
-  #   runtime: terminal
-  #   agent: claude
-  #   instructions: .dex/agents/test.md
-tests:
-  commands:
-    lint: npm run lint
-    typecheck: npm run typecheck
-    unit: npm test
-    # e2e: npm run test:e2e
+  branch_prefix: feat
 ```
 
-`dex init --demo` sets `work.provider: demo`, `github.provider: demo`, and `runtime: stub` on every role. Live `dex init` uses `jira` / `gh` / `terminal` and fills `tests.commands` from `package.json` scripts (`lint`, `typecheck`, `test`, `test:e2e`).
+Each codebase lists the Jira field values that mark its tickets (`labels: [api]`). It can also set its own delivery Jira project and Confluence space. Subtasks store those ids. `status` in this checkout only recommends work tagged for this codebase. `look_spec` / `look_epic` use this repo's destinations.
 
-Point `jira.queue.jql` at the board you actually use. `status_groups` map Jira status names onto Dex's readiness groups.
-
-See [Agents](/product/agents) for runtimes, mapping, send, and permit. See [Permissions](/concepts/permissions) for `workflow.yaml`.
-
-## Workflow: `.dex/workflow.yaml`
-
-```yaml
-version: 1
-permissions:
-  create_branch: automatic
-  create_worktree: automatic
-  commit: automatic
-  push: automatic
-  create_pr: automatic
-  jira_comment: automatic
-  jira_transition: ask
-  jira_edit: ask
-  resolve_review_comment: ask
-  merge_pr: human
-  close_ticket: human
-  release: human
-workflow:
-  human_review_required: true
-  require:
-    local_tests: true
-    ci_green: true
-    unresolved_reviews: 0
-    human_approval: true
-  transitions:
-    on_start: { jira_status: In Progress }
-    on_pr_created: { jira_status: In Review }
-    on_merge: { jira_status: Done }
-```
-
-## Global: `config.yaml`
-
-```yaml
-appearance:
-  theme: auto          # auto | dark | light | midnight | high-contrast
-  reduced_motion: false
-defaults:
-  agent: claude
-  runtime: terminal
-# last_project_id: mcp-profile-hub
-# jira:
-#   site: https://contentstack.atlassian.net
-#   email: you@example.com
-```
-
-`dex auth jira` records the site/email here after `acli` login. Tokens stay in Atlassian CLI, not Dex. Restart the TUI after changing theme.
-
-## Credentials
-
-Never put tokens in `.dex/*.yaml`.
-
-| Source | Used for |
-| --- | --- |
-| `dex auth jira` / `acli jira auth login --web` | Live Jira (browser OAuth; site chosen in the browser) |
-| `dex auth jira --email … --token …` | Live Jira (API token + site piped into `acli`) |
-| `DEX_JIRA_TOKEN` | Token for the headless login above |
-| `gh auth login` | Live GitHub (`gh` CLI) |
-
-`dex doctor` warns when `acli` / Jira auth or `gh` is missing; that is expected for `--demo`.
-
-Environment variables: [Environment](/reference/environment).
+Templates live in `.dex/templates/prd.md` and `trd.md`. The skill lives in `.claude/skills/dex-discovery/SKILL.md`.
